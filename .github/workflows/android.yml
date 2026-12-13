@@ -1,15 +1,8 @@
-name: APK Android Cloud
+name: APK Android Co-op 1.4.0
 
 "on":
-  workflow_dispatch:
-    inputs:
-      variant:
-        description: Variante Android
-        type: choice
-        default: cloud
-        options:
-          - cloud
-          - coop
+  push:
+    branches: [build/coop-1.4.0]
 
 permissions:
   contents: read
@@ -40,8 +33,8 @@ jobs:
         id: apk
         shell: bash
         env:
-          VARIANT: ${{ inputs.variant || 'cloud' }}
-          COOP_RELAY_URL: ${{ vars.COOP_RELAY_URL }}
+          VARIANT: coop
+          COOP_RELAY_URL: ""
           STORE_B64: ${{ secrets.CLOUD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.CLOUD_KEYSTORE_PASSWORD }}
         run: |
@@ -83,6 +76,9 @@ jobs:
             --aapt2 "$sdk/aapt2" --d8 "$sdk/d8" --apksigner "$sdk/apksigner" \
             --keystore "$keys/cloud.p12" --password-file "$keys/pass" \
             --output "dist/$artifact.apk"
+
+      - name: SHA-256 APK
+        run: sha256sum dist/Ultimo-Turno-Coop.apk
 
       - uses: actions/upload-artifact@v4
         with:
