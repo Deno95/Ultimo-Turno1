@@ -88,7 +88,8 @@ def verify(apk, args):
     for attribute in ('versionCode', 'versionName'):
         assert f"{attribute}='{app.attrib[ANDROID + attribute]}'" in identity, identity
     assert f"launchable-activity: name='{BASE_PACKAGE}.GameActivity'" in badging, badging
-    assert "sdkVersion:'29'" in badging, badging
+    # aapt2 prints sdkVersion or minSdkVersion depending on the release.
+    assert {"sdkVersion:'29'", "minSdkVersion:'29'"}.intersection(badging.splitlines()), badging
     assert "targetSdkVersion:'35'" in badging, badging
     permissions = re.findall(r"^uses-permission[^:]*: name='([^']+)'", badging, re.MULTILINE)
     assert permissions == (['android.permission.INTERNET'] if args.variant == 'coop' else []), badging
