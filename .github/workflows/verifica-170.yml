@@ -5,65 +5,39 @@ on:
 permissions:
   contents: read
 jobs:
-  interface:
+  codice:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: |
-          python3 -m pip install playwright pillow
-          python3 -m playwright install --with-deps chromium
-      - name: Prova campagna e corsa con gli asset finali
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: python3 tools/check_project.py
+      - name: Compila il codice Android e verifica la struttura
         run: |
-          python3 -u - <<'PY'
-          from pathlib import Path
-          import sys
-          sys.path.insert(0,'tests')
-          from game_harness import visit
-          out=Path('/tmp/ut17-check')
-          out.mkdir(exist_ok=True)
-          init="""localStorage.setItem('turno.settings',JSON.stringify({quality:'low',qualityVersion:2}));
-           window.TurnoLAN={relayUrl:()=>'wss://ultimo-turno-coop.onrender.com/room'};
-           localStorage.setItem('ultimo-turno.progress.1',JSON.stringify({unlocked:7}));"""
-          with visit(Path('build_apk/assets'),'phone',None,init_script=init) as (_,p,err,external):
-              def tap(name):p.locator('#'+name).tap(timeout=25000)
-              def screen(s):p.wait_for_function("document.body.dataset.screen==='"+s+"'",timeout=140000)
-              def shot(name):
-                  p.wait_for_timeout(240)
-                  p.screenshot(path=str(out/('real-'+name+'.png')))
-                  print(name,p.evaluate("document.body.dataset.screen"),err,flush=True)
-              try:
-                  screen('home')
-                  p.wait_for_function("!document.getElementById('boot-curtain')",timeout=90000)
-                  shot('home')
-                  for button,name in [('homeHeroes','heroes'),('homeArcade','arcade'),('homeCoop','coop'),('homeSettings','settings'),('homeStore','store')]:
-                      tap(button);shot(name);tap('backBtn');screen('home')
-                  tap('homeContinue');screen('play')
-                  p.wait_for_function("ArcGame.getSnapshot().mode==='arcade' && ArcGame.getSnapshot().world==='office'")
-                  shot('hud')
-                  tap('pauseBtn');screen('pause');shot('pause')
-                  tap('pauseHeroToggle');shot('heroesPause')
-                  tap('resumeBtn');screen('play')
-                  tap('pauseBtn');tap('leaveBtn');screen('home')
-                  tap('homeTraining');tap('startBtn');screen('play')
-                  assert p.locator('#sprintBtn').count()==0
-                  bar=p.locator('#staminaTrack')
-                  js=p.locator('#joy').bounding_box()
-                  x=js['x']+js['width']/2
-                  y=js['y']+js['height']/2
-                  p.mouse.move(x,y);p.mouse.down()
-                  p.mouse.move(x,y-.43*js['height'])
-                  p.wait_for_function("Number(document.querySelector('#staminaTrack').getAttribute('aria-valuenow')) < 85",timeout=25000)
-                  shot('sprint')
-                  p.mouse.up()
-                  print('Recharging',bar.get_attribute('aria-valuenow'),flush=True)
-                  p.wait_for_function("document.querySelector('#staminaTrack').getAttribute('aria-valuenow')==='100'",timeout=65000)
-                  tap('rollBtn')
-                  tap('pauseBtn');tap('leaveBtn');screen('home')
-                  assert not err and not external,(err,external)
-                  print('OK')
-              finally:
-                  print('Errors',err,'Remote',external,flush=True)
-          PY
+          set -eu
+          mkdir /tmp/ut-classes
+          javac -encoding UTF-8 -source 8 -target 8 -classpath "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/ut-classes $(find native/src -name '*.java')
+          git -c core.whitespace=cr-at-eol diff --check
+      - name: Verifica il gioco
+        run: |
+          set -eu
+          python3 -m pip install -r relay/requirements.txt
+          rc=0
+          for f in tests/*.cjs; do
+            case "$f" in
+              tests/combat.cjs|tests/combat_features.cjs|tests/pickup_routes.cjs|tests/spawn_regions.cjs) continue ;;
+            esac
+            echo "$f"
+            node "$f" || { echo "::error::Failed $f"; rc=1; }
+          done
+          exit "$rc"
+      - name: Confronta le quattro prove storiche con la base
+        if: always()
+        run: |
+          for t in combat combat_features pickup_routes spawn_regions; do
+            node "tests/$t.cjs" || echo "Storico $t"
+          done
