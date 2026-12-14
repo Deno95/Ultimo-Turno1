@@ -107,7 +107,7 @@
     return true;
   }
   const saveFailed = 'Salvataggio non riuscito. Nessun addebito.';
-  const gearLabels = {damage:'Danno', rate:'Frequenza', reload:'Velocità ricarica'};
+  const gearLabels = {damage:'Danno', rate:'Cadenza', reload:'Velocità ricarica'};
   const gearStep = 3;
   function gearFactor(id,key) {
     const level = ledger.gear[id]?.[key] || 0;
@@ -714,6 +714,8 @@
     // Store effects. Armour and hollow points last for this game/level only.
     let armor=0,hollow=false,overdrive=0,odClock=0,bulletTime=0,pointsGain=0;
     const OVERDRIVE_EVERY=60,OVERDRIVE_TIME=15,pierced=[];
+    // The free 45 s demo includes the full fire window after its combo lesson.
+    if(trial)odClock=OVERDRIVE_EVERY-12;
     // Arterial spurts from fresh stumps: a capped list, each pumps for 2.4 s.
     const spurts=[],spurtAt=new THREE.Vector3(),spurtFrom=new THREE.Vector3(),spurtDir=new THREE.Vector3(),gibCenter=new THREE.Vector3();
     let goreTime=0;

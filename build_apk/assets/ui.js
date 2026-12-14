@@ -219,7 +219,7 @@
    const {maxHp}=statsFor(game.trial?{id:'skanderbeg'}:selectedHero());
    Object.assign(game,{hp:maxHp,maxHp,stamina:6,sprinting:false,rollCooldown:0,kills:0,overdrive:0,lastPickup:null,pickupFood:null,pickupSerial:0,specialAmmo:0,akUnlocked:false,akKills:0,
     crossing:false,exitRequired:false,waitingMate:false,sectorHalf:null,trialSeconds:game.trial?45:null,
-    weapons:[initial],weapon:initial,flaming:false,overdriveIn:60,slash:strikeCount-1,slashProgress:-1});
+    weapons:[initial],weapon:initial,flaming:false,overdriveIn:game.trial?12:60,slash:strikeCount-1,slashProgress:-1});
   }
   if(s!=='play'){
    showRevive(0);
@@ -831,7 +831,7 @@
     trial.disabled=true;
     startSession({mode:'training',world:'house',level:1,trial:true});
    },'trySkanderbeg');
-   body().append(withIcon(trial,'play'));
+   body().append(withIcon(trial,'play'),el('p','sceneNote','Nella prova la spada si infiamma dopo 12 secondi. I colpi incendiano il terreno per 3 secondi e infliggono danni doppi ai boss.'));
   }
   const detail=el('p','sceneNote','Un colpo elimina zombie comuni ed Élite. '+waveTip+' Contro i boss infligge 366 danni. La lama si infiamma per 15 s ogni minuto.');
   body().append(intro,detail,heroBill(balance,h.price));
@@ -1239,6 +1239,8 @@
    action.setAttribute('aria-label',wave?'Attacca con onda d’urto fino a '+waveRange:sword?'Attacca con la spada':'Fuoco e mira')
   }
   if(!sword)return;
+  // Do not count down to a second bonus that cannot occur during the demo.
+  $('swordCharge').hidden=!!game.trial&&!flaming&&game.overdriveIn>game.trialSeconds;
   const countdown=flaming?seconds:game.overdriveIn??60;
   textIf('swordTimeLabel',flaming?'Fuoco per':'Fuoco fra');
   textIf('swordTimer',Math.ceil(Math.max(0,countdown))+' s')

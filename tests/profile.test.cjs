@@ -155,7 +155,14 @@ test('Skanderbeg preview expires at 45 simulation seconds and cannot spend or gr
   assert.equal(game.setSword(false),false);
   assert.equal(game.buy('speed').ok,false);
   assert.equal(game.useAdrenaline(),false);
-  for(let i=0;i<2699;i++)game.update(1/60);
+  assert.equal(game.state().overdriveIn,12);
+  for(let i=0;i<719;i++)game.update(1/60);
+  assert.equal(game.state().flaming,false);
+  game.update(1/60);
+  assert.equal(game.state().flaming,true);
+  for(let i=720;i<1620;i++)game.update(1/60);
+  assert.equal(game.state().flaming,false);
+  for(let i=1620;i<2699;i++)game.update(1/60);
   assert.equal(outcomes.length,0);
   assert.ok(game.total>0);
   for(let i=0;i<5;i++)game.update(1/60);

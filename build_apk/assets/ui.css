@@ -179,6 +179,7 @@ h2{font-size:24px}
 body.lefty #joy{left:auto;right:clamp(17px,4.3vw,84px)}
 body.lefty .gunControls,body.lefty .floatMenu{right:auto;left:clamp(15px,3.7vw,80px)}
 body.lefty .gunControls{flex-direction:row-reverse}
+body[data-screen="store"] #notice{bottom:calc(68px + var(--cutB,0px));pointer-events:none}
 #notice{position:absolute;bottom:13px;left:50%;transform:translateX(-50%);max-width:85%;padding:9px 15px;border-radius:5px;background:#e6e2c9;color:#1c2b22;box-shadow:0 6px 18px #0004;font-size:13px;text-align:center;pointer-events:none}
 @media(min-height:670px) and (min-width:900px){.drawer{gap:22px}.drawerBody{gap:20px}.choice,.optionRow,.primary,.soft,.tabBtn,.level{min-height:49px}}
 @media(max-height:495px) and (orientation:landscape){.drawer{width:clamp(329px,44%,440px);gap:7px;padding-top:7px;padding-bottom:7px}.drawerHead .iconBtn{width:44px;height:44px}.drawer h1{font-size:28px}.drawerBody{gap:9px}.drawerFoot{padding-top:5px}.floatMenu{bottom:83px}}

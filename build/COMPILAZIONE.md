@@ -2,7 +2,7 @@
 
 Questa è una versione di collaudo. Prima di pubblicare su Google Play, inserire nell’informativa il titolare e il recapito per la privacy autorizzati alla diffusione. Verificare anche la pagina pubblica e le dichiarazioni sui dati.
 
-Codice proposto 18, Android minimo 10 (API 29), compilazione e target Android 16 (API 36). Prima di caricare una versione su Play Console controllare il codice massimo già usato e l’identità della chiave di caricamento.
+Codice proposto 19, Android minimo 10 (API 29), compilazione e target Android 16 (API 36). Prima di caricare una versione su Play Console controllare il codice massimo già usato e l’identità della chiave di caricamento.
 
 | Variante | Pacchetto | Impiego |
 |---|---|---|

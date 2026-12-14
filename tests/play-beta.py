@@ -285,6 +285,17 @@ def first_play(browser, origin):
             return s.trial && s.hero === 'skanderbeg' && s.combat.sword && s.player.maxHp===200;
         }"""), "Sessione di prova assente")
         capture(page, "03-prova-skanderbeg")
+        # Use the normal trial clock. Hold the on-screen button to exercise the effect.
+        page.wait_for_function("() => ArcGame.getSnapshot().combat.flaming", timeout=180000)
+        bounds=page.locator("#fire").bounding_box()
+        page.mouse.move(bounds["x"]+bounds["width"]*.5, bounds["y"]+bounds["height"]*.5)
+        page.mouse.down()
+        try:
+            page.wait_for_function("() => ArcGame.getSnapshot().combat.overdrive < 12.5")
+            require(page.evaluate("() => ArcGame.getSnapshot().combat.flaming"), "Fine bonus anticipata")
+            capture(page, "12-fiamma")
+        finally:
+            page.mouse.up()
         tap(page, "#pauseBtn")
         tap(page, "#leaveBtn")
         page.locator("#homeContinue").wait_for()
