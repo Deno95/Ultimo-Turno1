@@ -67,10 +67,12 @@ function phone(variant="A"){
   setTimeout,clearTimeout,setInterval,clearInterval,crypto:globalThis.crypto,TextEncoder,TextDecoder};
  env.window=env;
  const ctx=vm.createContext(env);
- for(const file of ['coop-link.js','coop-relay.js']){
+ for(const file of ['custom-hero.js','coop-link.js','coop-relay.js']){
   const code=fs.readFileSync(path.join(root,'build_apk/assets',file),'utf8');
   vm.runInContext(code,ctx,{filename:file});
  }
+ p.appearance={...ctx.UTCustom.defaults,shirt:variant==='B'?2:5,chain:1};
+ ctx.ArcEconomy={customHero:p.appearance};
  p.relay=ctx.UTRelay;assert(p.relay?.available());
  p.link=ctx.UTCoop.create({
   status(kind,data){
@@ -209,8 +211,10 @@ async function run(){
   assert.deepEqual(g.results,[[true,final]]);assert.deepEqual(h.results,[[true,mirrored(final)]]);
   assert(!g.errors.length&&!h.errors.length);
   g.link.leave();h.link.leave();
-  const i=phone(),j=phone();peers.push(i,j);
-  await connect(i,j);
+  const i=phone(),j=phone('B');peers.push(i,j);
+  await connect(i,j,1,'custom','custom');
+  assert.deepEqual(i.setup.mateCustom,j.appearance);
+  assert.deepEqual(j.setup.mateCustom,i.appearance);
   assert(i.link.end(true,stats));
   await until(()=>j.results.length,'result before rematch');
   assert(j.link.next());
@@ -219,6 +223,8 @@ async function run(){
   assert(i.link.next());
   await until(()=>i.begun===2&&j.begun===2,'advance restored');
   assert.equal(i.setup.level,2);assert.equal(j.setup.level,2);
+  assert.deepEqual(i.setup.mateCustom,j.appearance);
+  assert.deepEqual(j.setup.mateCustom,i.appearance);
   assert(!i.errors.length&&!j.errors.length);
   console.log('OK · guest and host disconnects, simultaneous network change, manual pause, resync, lost end and advance, variant B and rescues');
   console.log('OK · real loopback WebSockets, WSS endpoint selection, 13 levels in one room, retry, input, frames, pause, finish and disconnect');

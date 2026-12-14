@@ -14,25 +14,14 @@ body[data-story] #levelLoading{display:none}
 #storyName{display:block;color:#ffbb83;text-transform:uppercase;font:700 .90em/1.16 'Barlow Condensed',sans-serif;letter-spacing:.09em;margin-bottom:2px}
 #storyDialogue.answer #storyName{color:#8ed6ff}
 
-/* The first broadcast belongs to the HUD, so pausing or leaving also hides it. */
-#liveCaption {
- position:absolute;left:50%;bottom:clamp(62px,17vh,158px);transform:translateX(-50%);
- z-index:6;pointer-events:none;max-width:min(39vw,540px);width:max-content;
- background:#080d17e8;color:#fff4e7;text-align:center;padding:6px 12px;
- border-bottom:2px solid #78dbf3;border-radius:4px;
- font:600 clamp(13px,3.2vmin,19px)/1.23 sans-serif;
-}
-#bossSpeech:not([hidden]) ~ #liveCaption,#pickupMessage:not([hidden]) ~ #liveCaption {visibility:hidden}
-#liveSkip,#turnoEnding .endingSkip {
+#turnoEnding .endingSkip {
  position:absolute;pointer-events:auto;z-index:7;color:white;
  border:1px solid #fff4;border-radius:6px;padding:0 14px;min-height:44px;
  font:700 clamp(15px,3.8vmin,22px)/1 'Barlow Condensed',sans-serif;
  background:#0a1119cb;letter-spacing:.035em;text-transform:uppercase;
 }
-#liveSkip {top:clamp(53px,14vmin,98px);right:clamp(12px,2.4vw,36px)}
-body.lefty #liveSkip {left:clamp(12px,2.4vw,36px);right:auto}
 #turnoEnding .endingSkip {right:max(var(--cutR),14px);top:max(var(--cutT),8px)}
-#liveSkip:active,#turnoEnding .endingSkip:active {background:#a11d26}
+#turnoEnding .endingSkip:active {background:#a11d26}
 #turnoEnding {
  position:fixed;inset:0;isolation:isolate;overflow:hidden;touch-action:none;z-index:2010;
  display:grid;place-items:center;pointer-events:auto;background:#0b0b0e;

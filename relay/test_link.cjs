@@ -4,6 +4,10 @@
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const assert=require('node:assert/strict');
 const script=fs.readFileSync(path.join(__dirname,'../build_apk/assets/coop-link.js'),'utf8');
+const customAppearance=[
+ {build:2,skin:3,hair:1,hairColor:2,face:2,shirt:6,jacket:0,trousers:2,shoes:1,chain:1},
+ {build:0,skin:1,hair:3,hairColor:4,face:0,shirt:2,jacket:1,trousers:4,shoes:3,chain:0}
+];
 const ip='192.168.17.7',code='00307261';
 const shortFinal=process.argv.includes('--short-final');
 const quota=[12,24,36,42,48,54,60,66,72,78,84,90,shortFinal?58:96];
@@ -57,6 +61,11 @@ function pair(online=false,leader='salo',partner='aaron'){
    setTimeout:later,clearTimeout:key=>jobs.delete(key)};
   if(!online)ctx.window.TurnoLAN=transport;
   if(shortFinal&&side===0)ctx.window.ArcCombat={variant:'B'};
+  if(leader==='custom'||partner==='custom'){
+   const custom=fs.readFileSync(path.join(__dirname,'../build_apk/assets/custom-hero.js'),'utf8');
+   vm.runInNewContext(custom,ctx);
+   ctx.window.ArcEconomy={customHero:customAppearance[side]};
+  }
   vm.runInNewContext(script,ctx);
   const api=ctx.window.UTCoop;
   const link=api.create({
@@ -110,8 +119,8 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   connect();assert(!a.link.playing&&a.link.isHost&&!b.link.isHost);
   flush();
   const variant=shortFinal?'B':'A';
-  assert.deepEqual(a.entries('load')[0][1],{host:true,mateId:'aaron',seed:2741922,level:1,variant,continuing:false});
-  assert.deepEqual(b.entries('load')[0][1],{host:false,mateId:'salo',seed:2741922,level:1,variant,continuing:false});
+  assert.deepEqual(a.entries('load')[0][1],{host:true,localId:'salo',mateId:'aaron',mateCustom:null,seed:2741922,level:1,variant,continuing:false});
+  assert.deepEqual(b.entries('load')[0][1],{host:false,localId:'aaron',mateId:'salo',mateCustom:null,seed:2741922,level:1,variant,continuing:false});
   assert.deepEqual(a.entries('connected')[0][1],{host:true,level:1,variant});
   assert.deepEqual(b.entries('connected')[0][1],{host:false,level:1,variant});
   const first=online?b:a,second=online?a:b;
@@ -163,6 +172,24 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
    assert.equal(a.entries('load')[0][1].mateId,partner);
    assert.equal(b.entries('load')[0][1].mateId,leader);shut();
   }
+  const {a,b,live,shut}=pair(online,'custom','custom');
+  await live();
+  for(const p of [a,b]){
+   const info=p.entries('load')[0][1];
+   assert.equal(info.mateId,'custom');
+   assert.deepEqual(info.mateCustom,customAppearance[1-p.side]);
+  }
+  shut();
+ }
+ for(const design of [null,{},[],{...customAppearance[0],maxHp:200},{...customAppearance[1],shirt:8}]){
+  const {b,connect,queue,flush,shut}=pair(true,'custom','edo');
+  connect();
+  const packet=JSON.parse(queue[0][1]);
+  packet[2][1]=['custom',design];
+  queue[0][1]=JSON.stringify(packet);
+  flush();
+  assert(!b.link.active&&!b.entries('load').length);
+  shut();
  }
  for(const addr of ['','::1','127.0.0.1','172.32.0.1','8.8.8.8','192.168.4.256','010.0.0.1']){
   const {b,shut}=pair();
@@ -172,8 +199,8 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   const {a,b,connect,queue,flush,shut}=pair();
   connect();
   const p=JSON.parse(queue[0][1]);
-  assert.equal(p[2][0],'UT/2.0/5');
-  p[2]=['UT/1.6.1/4','salo',2741922];queue[0][1]=JSON.stringify(p);
+  assert.equal(p[2][0],'UT/2.1/6');
+  p[2][0]='UT/2.0/5';queue[0][1]=JSON.stringify(p);
   flush();assert(!b.link.active&&!b.entries('load').length);
   assert.match(b.entries('closed')[0][1],/incompatibili/);
   a.link.leave();a.loaded.resolve();await turn();assert(!a.entries('begin').length);shut();
@@ -390,7 +417,7 @@ async function campaign(){
  T.TextureLoader.prototype.load=()=>new T.Texture();
  const hostSword=process.argv.includes('--sword-host'),guestSword=process.argv.includes('--sword');
  const extra=hostSword||guestSword?['sword-pose','skanderbeg','sword-fx','sword-wave']:[];
- for(const name of ['profile','roster','reload-rig','actor-data','parliament','worlds','arcade-fx','damage-look',
+ for(const name of ['custom-hero','profile','roster','reload-rig','actor-data','parliament','worlds','arcade-fx','damage-look','zones',
    'enemy-rigs',...extra,'actors','ragdoll','boss-encounters','combat','coop-replica','coop-game'])
   if(name==='combat'){
    // Drive the fixtures in memory without exposing test hooks in the game bundle.
@@ -406,25 +433,34 @@ async function campaign(){
   try{return factory(...args)}finally{delete global.document}
  };
  const source=fs.readFileSync(path.join(src,'main.js'),'utf8');
- const heroes=vm.runInNewContext(source.slice(source.indexOf('const HEROES = ['),source.indexOf('const clamp = (v,lo,hi)'))+';HEROES;');
+ const roster=source.match(/const HEROES\s*=\s*(\[[\s\S]*?\])\s*;/);
+ assert(roster,'Missing game roster');
+ const heroes=vm.runInNewContext(roster[1],{window:global,UTCustom,ArcCombat,ArcEconomy});
  const first=Number(process.argv.find(arg=>arg.startsWith('--from='))?.slice(7)??1);
  const last=Number(process.argv.find(arg=>arg.startsWith('--until='))?.slice(8)??13);
  assert(Number.isInteger(first)&&Number.isInteger(last)&&first>=1&&last>=first&&last<=13);
  const looks=[heroes[hostSword?3:1],heroes[guestSword?3:2]];
+ if(process.argv.includes('--custom'))looks[1]=UTCustom.look(customAppearance[1]);
+ if(process.argv.includes('--custom-host'))looks[0]=UTCustom.look(customAppearance[0]);
  const {a,b,live,flush,advance,shut}=pair(!process.argv.includes('--lan'),looks[0].id,looks[1].id);
  for(const p of [a,b]){
   p.onLoad=info=>{
    p.game?.dispose();p.world?.dispose();
    const {level}=info;
    const kind=level<=3?'house':level<=6?'ship':level<=9?'office':'parliament';
-   const scene=new T.Scene(),world=p.world=ArcWorld.create(kind,scene,{stage:level>=10?level-9:4});
+   const scene=p.scene=new T.Scene(),world=p.world=ArcWorld.create(kind,scene,{stage:level>=10?level-9:4});
    assert.equal(info.mateId,looks[1-p.side].id);
    const player=p.player={...world.spawn,heroBonus:looks[p.side].bonus,sword:!!looks[p.side].sword,vx:0,vz:0,vy:0,speed:0};
    p.eliteNotices=0;
-   p.game=UTCoopGame.create({...info,scene,player,world,link:p.link,mateLook:heroes.find(h=>h.id===info.mateId),
+   const mateLook=info.mateId==='custom'?UTCustom.look(info.mateCustom):heroes.find(h=>h.id===info.mateId);
+   p.game=UTCoopGame.create({...info,scene,player,world,link:p.link,mateLook,
     effect(kind,data){if(kind==='banner'&&data.text==='Élite in arrivo')p.eliteNotices++},
     onChange(){},playZombieVoice:()=>true,onFinish:(won,s)=>p.link.end(won,s)});
    assert(p.game.prepareStage());
+   const hp=ArcCombat.heroStats(info.localId).maxHp,other=ArcCombat.heroStats(info.mateId).maxHp;
+   const s=p.game.state();
+   assert.equal(s.maxHp,hp);assert.equal(s.hp,hp);
+   assert.equal(s.mateMaxHp,other);assert.equal(s.mateHp,other);
   };
  }
  function step(j){
@@ -544,13 +580,31 @@ async function campaign(){
   for(let level=first;level<=last;level++){
    if(level>first)await next(true);
    if(level===first){
+    const hazards=a.game.simulation.hazards;
+    const extinguisher=hazards.targets[0];
+    assert(hazards.trigger(extinguisher));
+    hazards.flame(extinguisher.p);
+    hazards.update(.1);
+    const state=a.game.snapshot();
+    assert.equal(state.entities.z[0],1);
+    assert.equal(state.entities.z[1].length,1);
+    assert.equal(state.entities.z[2].length,1);
+    const invalid=copy(state);
+    invalid.entities.z[2][0][1]=1000;
+    assert(!b.game.frame(invalid,true),'invalid hazard lifetime');
+    const extraHP=copy(state);
+    extraHP.a[6]=a.player.maxHp+1;
+    assert(!b.game.frame(extraHP,true),'invalid hero health');
+    assert(b.game.frame(copy(state),true));
+    assert.equal(b.scene.getObjectByName('Estintori').count,hazards.targets.length-1);
+    assert(b.scene.getObjectByName('Braci e nube bianca').visible);
     for(let i=0;i<30;i++)step(i);
     a.player.hp=a.game.partner.hp=0;step(30);
     assert.deepEqual(a.entries('finish').map(([key,won,stats])=>[key,won,mirror(stats)]),b.entries('finish'));
     assert.equal(b.entries('finish')[0][1],false);
     for(const p of [a,b])p.log.length=p.sent.length=0;
     await next(false);
-    assert.equal(a.player.hp,100);assert.equal(b.player.hp,100);
+    for(const p of [a,b])assert.equal(p.player.hp,ArcCombat.heroStats(looks[p.side].id).maxHp);
    }
    play(level);
   }

@@ -1,9 +1,9 @@
-name: Ultimo Turno 2.0 Android
+name: Ultimo Turno 2.1 Android
 
 "on":
   push:
     branches:
-      - 'pro-2.0-*'
+      - 'pro-2.1-*'
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -59,13 +59,13 @@ jobs:
             --android-jar "$ANDROID_HOME/platforms/android-36/android.jar" \
             --aapt2 "$sdk/aapt2" --d8 "$sdk/d8" --apksigner "$sdk/apksigner" \
             --keystore "$keys/beta.p12" --password-file "$keys/pass" \
-            --output dist/Ultimo-Turno-2.0.0-beta.apk
-          "$sdk/zipalign" -c -v 4 dist/Ultimo-Turno-2.0.0-beta.apk
+            --output dist/Ultimo-Turno-2.1.0-beta.apk
+          "$sdk/zipalign" -c -v 4 dist/Ultimo-Turno-2.1.0-beta.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Ultimo-Turno-2.0.0-beta
-          path: dist/Ultimo-Turno-2.0.0-beta.apk
+          name: Ultimo-Turno-2.1.0-beta
+          path: dist/Ultimo-Turno-2.1.0-beta.apk
           if-no-files-found: error
           retention-days: 7
 
@@ -81,11 +81,11 @@ jobs:
           python3 -B build/android.py --variant online \
             --android-jar "$ANDROID_HOME/platforms/android-36/android.jar" \
             --aapt2 "$sdk/aapt2" --d8 "$sdk/d8" --bundletool "$RUNNER_TEMP/bundletool.jar" \
-            --output dist/Ultimo-Turno-2.0.0-online-unsigned.aab
+            --output dist/Ultimo-Turno-2.1.0-online-unsigned.aab
       - uses: actions/upload-artifact@v4
         with:
-          name: Ultimo-Turno-2.0.0-online-unsigned
-          path: dist/Ultimo-Turno-2.0.0-online-unsigned.aab
+          name: Ultimo-Turno-2.1.0-online-unsigned
+          path: dist/Ultimo-Turno-2.1.0-online-unsigned.aab
           if-no-files-found: error
           retention-days: 7
 
@@ -109,8 +109,11 @@ jobs:
           node tests/graphics.cjs
           node tests/ui-beta.cjs
           node tests/direction.cjs
+          node tests/intro-21.cjs
           node tests/characters.cjs
-          node --test tests/profile.test.cjs tests/profile-campaign.test.cjs
+          node tests/custom-appearance.cjs
+          node tests/flash-21.cjs
+          node --test tests/*.test.cjs
           python -B -m unittest discover -s relay -p test_relay.py
           node relay/test_online.cjs
           node relay/test_link.cjs --game
@@ -132,7 +135,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Ultimo-Turno-2.0.0-anteprime
+          name: Ultimo-Turno-2.1.0-anteprime
           path: dist/screens/
           if-no-files-found: warn
           retention-days: 7

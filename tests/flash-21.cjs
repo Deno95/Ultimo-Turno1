@@ -1,0 +1,31 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {gameStore,load}=require('./profile-fixture.cjs');
+const g=gameStore(undefined,true);
+load(g,['arcade-fx']);
+const {ArcFX,THREE:T}=g;
+const scene=new T.Scene(),v=new T.Vector3(),forward=new T.Vector3(0,0,1);
+const fx=ArcFX.createWorldFX(scene,{kind:'empty'});
+ArcFX.presented(scene);
+const lamps=scene.children.filter(n=>n.name.startsWith('Vampa '));
+assert.equal(lamps.length,4);
+const initialSize=scene.children.length;
+fx.shot('pistol',v,forward);
+const light=lamps.find(l=>l.intensity>0);
+const peak=light.intensity;
+for(let i=0;i<8;i++)fx.update(1/60);
+assert.equal(light.intensity,peak);
+ArcFX.presented(scene);
+for(let i=0;i<4;i++){
+ const before=light.intensity;
+ fx.update(1/60);
+ assert(light.intensity>0&&light.intensity<before);
+}
+fx.update(.05);
+assert.equal(fx.stats.muzzleActive,0);
+for(let i=0;i<30;i++)fx.shot('pistol',v,forward);
+assert.equal(fx.stats.muzzleActive,4);
+assert.equal(scene.children.length,initialSize);
+fx.dispose();
+assert(lamps.every(l=>l.intensity===0));
+console.log('Frame pacing, decay, pooling and disposal OK');

@@ -232,7 +232,8 @@
    const under=smooth(reply+1.4,o.b.end,t);
    flash.intensity=3.45+5.25*taunt+3.1*(1-smooth(.02,.19,Math.abs(t-end-.12)));
    o.hero(-.36,0,z,PI-.18,walk,-.1*(1-look),-.08+look*.53,0);
-   o.bad(.83,2.74,-4.05+.43*taunt,-.23,0,.07*Math.sin(t*1.24),-.31-.08*under,
+   // Keep his shoes planted on the balcony as he leans over the railing.
+   o.bad(.83,2.74,-3.69,-.23,0,.07*Math.sin(t*1.24),-.31-.08*under,
      taunt*(.24+.54*smooth(.3,.88,under)+o.vm*.23));
    if(t<o.a.start+.07){
     const u=smooth(-.36,o.a.start+.48,t);
@@ -358,7 +359,9 @@
    spill.material.opacity=.53*reveal;
    for(let j=0;j<3;j++)blink[j].opacity=.31+.55*(Math.sin(t*7+j*3)+Math.sin(t*4.79+j*5)>.24?1:.13);
    o.hero(-.36,0,z,PI-.1,Math.sin(p*PI),.19*Math.sin(t*2)*(1-p),.22*smooth(end-.6,end-.18,t)-.21*reveal,0);
-   o.bad(.035,0,-4.73+threat*.58,-.095,threat<1?Math.sin(threat*PI)*.21:0,-.12*Math.sin(threat*TAU),-.065+.18*o.vm,.22+.38*o.vm);
+   // One measured step once the doors clear his shoulders, then settle.
+   const advance=linear(reply+.23,reply+1.14,t);
+   o.bad(.035,0,-4.73+.58*smooth(0,1,advance),-.095,.71*Math.sin(advance*PI),-.12*Math.sin(threat*TAU),-.065+.18*o.vm,.22+.38*o.vm);
    if(t<o.a.start+.21){
     o.shot(.82-.62*p,1.22+.3*p,5.32-1.67*p,.22,1.34,-1.1,39)
    }else if(t<end-.71){
@@ -493,7 +496,7 @@
    const shift=smooth(end-.36,reply+.2,t),threat=smooth(reply,o.b.end,t);
    o.hero(-.36,.025,z,PI-.065,(1-.24*p)*(1-smooth(.86,1,p)),0,.059+shift*.036,0);
    o.bad(0,.56,-4.98,-.066,0,.13*Math.sin(threat*7.4),-.101+.068*Math.sin(t*2.7),
-    .08+.24*shift+.36*Math.sin(threat*PI)+.17*o.vm);
+    .08+.24*shift+.36*Math.sin(threat*PI)+.1*shift*Math.sin((t-reply)*2.6));
    if(t<o.a.start-.13){
     const u=smooth(-.41,o.a.start+.27,t);
     o.shot(1.59-.71*u,2.78-.38*u,-6.43+.4*u,-.24,2.36-u*.86,1.21,43-11*u)
@@ -527,7 +530,7 @@
   const baseFov=camera.fov,near=camera.near,far=camera.far;
   camera.near=.042;camera.far=54;
   const hp={time:0,dt:0,mouth:0,seat:0,turn:0,zap:0,lift:0,walk:0,yaw:0,pitch:0,gesture:0};
-  const vp={...hp};
+  const vp={...hp,lectern:world==='parliament'};
   let time=0;
   function actor(model,state,x,y,z,heading,walk,yaw,pitch,gesture){
    state.walk=walk;state.yaw=yaw;state.pitch=pitch;state.gesture=gesture;
@@ -547,7 +550,7 @@
     if(camera.fov!==target){camera.fov=target;camera.updateProjectionMatrix()}
     camera.position.set(x,y,z);
     camera.lookAt(tx,ty,tz);
-    if(shipboard)camera.rotateZ(Math.sin(time*1.11)*.016);
+    if(shipboard)camera.rotateZ(host.UTDirection?.shipRollAt(time)??0);
    }
   };
   const act=(shipboard?ship:world==='office'?office:parliament)(T,k,framing);

@@ -1,8 +1,12 @@
 /* Simulation regression tests. No GPU or network is required. */
 'use strict';
 const assert=require('node:assert/strict');
-const fs=require('node:fs'),path=require('node:path');
-const assets=fs.existsSync(path.resolve(__dirname,'../build_apk/assets'))?'../build_apk/assets/':'../build_apk/assets/';
+const assets='../build_apk/assets/';
+const motion={matches:false};
+global.matchMedia=()=>motion;
+let shipMotion=true;
+global.ArcUI={shipMotion:()=>shipMotion};
+global.UTAccess={shake:1};
 const T=global.THREE=require(assets+'three.js');
 const all=[];
 const makeNode=()=>({
@@ -20,7 +24,7 @@ global.document={createElement:makeNode,head:{appendChild(){}},body:makeNode(),g
 T.TextureLoader.prototype.load=()=>new T.Texture();
 for(const name of ['parliament','story','direction','worlds','epilogue'])require(assets+name+'.js');
 const getNode=id=>hud.children.find(c=>c.id===id&&c.isConnected);
-assert.equal(UTStory.eligible('house',1,'arcade',false),false);
+assert.equal(UTStory.eligible('house',1,'arcade',false),true);
 assert.equal(UTStory.eligible('ship',4,'arcade',false),true);
 assert.equal(UTStory.eligible('office',7,'coop',true),false);
 const scene=new T.Scene();
@@ -43,22 +47,35 @@ for(let level=1;level<=13;level++){
   }
   assert(scene.getObjectByName('TV 7'));
  }
- let skipped=0;
- d.start({mode,level,retry:false,skip(){skipped++}});
+ d.start({mode,level,retry:false});
  const state={total:49,kills:5,bossPhase:0};
  d.sync(state);d.tick(.2);
+ if(kind==='ship'){
+  for(let i=0;i<60;i++)d.tick(.025);
+  const tilt=d.shipRoll();
+  assert(tilt>.004&&tilt<.0085);
+  d.pause();d.tick(10);assert.equal(d.shipRoll(),tilt);
+  d.resume();d.tick(.03);assert.notEqual(d.shipRoll(),tilt);
+  const normal=d.shipRoll();
+  UTAccess.shake=.38;assert(Math.abs(d.shipRoll()-.38*normal)<1e-8);
+  UTAccess.shake=0;assert.equal(d.shipRoll(),0);
+  UTAccess.shake=1;
+  shipMotion=false;assert.equal(d.shipRoll(),0);
+  shipMotion=true;motion.matches=true;assert.equal(d.shipRoll(),0);
+  motion.matches=false;
+  for(let i=0;i<600;i++){
+   const prev=d.shipRoll();d.tick(.1);
+   assert(Math.abs(d.shipRoll())<Math.PI/360,'Less than half a degree');
+   assert(Math.abs(d.shipRoll()-prev)<.00075,'Rate of roll capped');
+  }
+ }else assert.equal(d.shipRoll(),0);
  if(level===1){
-  assert(getNode('liveCaption'));assert(getNode('liveSkip'));
-  d.pause();d.tick(10);d.resume();
-  for(let i=0;i<32;i++)d.tick(.25);
-  assert.match(getNode('liveCaption').textContent,/porta/);
-  getNode('liveSkip').onclick();
-  assert.equal(skipped,1);assert(!getNode('liveSkip'));
-  d.stop();d.start({mode,level,retry:true});
-  assert(!getNode('liveCaption'));
-  d.stop();d.start({mode:'arcade',level,retry:false});
-  for(let i=0;i<60;i++)d.tick(.25);
-  assert(!getNode('liveSkip'),'Opening ends on its own');
+  assert(all.includes('FINE DIRETTA'));
+  for(const options of [{mode:'coop'},{mode:'arcade'},{mode:'arcade',retry:true}]){
+   d.stop();d.start({...options,level});
+   for(let i=0;i<60;i++)d.tick(.25);
+   assert(!getNode('liveCaption')&&!getNode('liveSkip'),'No repeated broadcast after loading');
+  }
   d.prepare(1,'training');assert.equal(w.room(w.spawn),'Ingresso');
  }
  if(level===10)assert(all.includes('44'),'Parliament board follows remaining quota');
@@ -67,11 +84,11 @@ for(let level=1;level<=13;level++){
  if(level<=9)assert(scene.getObjectByName('Luci verso l’uscita').visible);
  w.setLowQuality(true);d.tick(.1);
  if(level===5)assert.equal(scene.getObjectByName('Documenti sul ponte').visible,false);
- d.stop();w.dispose();assert.equal(scene.children.length,0);
+ d.stop();assert.equal(d.shipRoll(),0);w.dispose();assert.equal(scene.children.length,0);
 }
 UTEpilogue.play({coop:true});
 assert(document.body.children.at(-1).isConnected);
 UTEpilogue.play({score:135,record:790});
 assert(!document.body.children.at(-2).isConnected);
 assert(UTEpilogue.close());assert(!UTEpilogue.close());
-console.log('Scenic signals and ending OK · 13 stages, 3 spawn offsets, pause, skip, retry, standalone ending and disposal');
+console.log('Scenic signals and ending OK · 13 stages, 3 spawn offsets, pause, ship comfort, no double intro, retry, standalone ending and disposal');

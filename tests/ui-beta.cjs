@@ -13,12 +13,19 @@ class Target {
 }
 class Element extends Target {
  constructor(type){
-  super();this.tagName=type;this.hidden=false;this.children=[];this.style={};
+  super();this.tagName=type;this.hidden=false;this.children=[];this.style={setProperty(k,v){this[k]=v}};
   this.id='';this.dataset={}; this.attributes={};
   this.classes=new Set();
   this.classList={toggle:(cl,state)=>state?this.classes.add(cl):this.classes.delete(cl),add:cl=>this.classes.add(cl),remove:cl=>this.classes.delete(cl),contains:cl=>this.classes.has(cl)}
  }
  querySelectorAll(){return []}
+ querySelector(selector){
+  if(selector.startsWith('#'))return find(this,n=>n.id===selector.slice(1));
+  if(selector.startsWith('.'))return find(this,n=>n.className?.split(' ').includes(selector.slice(1)));
+  const field=selector.match(/^\[data-field="(.+)"\]$/);
+  if(field)return find(this,n=>n.dataset.field===field[1]);
+  throw Error('Unsupported selector '+selector)
+ }
  get isConnected(){return this===document.body||!!this.parentElement?.isConnected}
  set textContent(value){this.text=String(value);this.replaceChildren()}
  get textContent(){return (this.text||'')+this.children.map(n=>n.textContent).join('')}
@@ -56,17 +63,24 @@ for(const [,slash,tag,attributes] of html.matchAll(/<(\/?)(\w+)([^>]*)>/g)){
  n.hidden=attributes.includes(' hidden');n.dataset.icon=attributes.match(/data-icon="([^"]+)"/)?.[1];parent.append(n);
  if(!['br','img','input'].includes(tag)&&!attributes.endsWith('/'))parent=n;
 }
-const storage=new Map();
+const storage=new Map([['turno.lek','10000000'],['turno.owned','["mp5"]']]);
 const window=Object.assign(new Target(),{navigator:{},performance:{now:()=>t},document,matchMedia:()=>({matches:false}),Intl,structuredClone,TextEncoder,TextDecoder,Map,btoa,atob,
   setTimeout:()=>1,clearTimeout(){},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
-  ArcEconomy:{points:1450000,format:n=>Math.round(n).toLocaleString('it-IT')+' Lek'},
+  UTHeroPreview:{show(h){this.last=h},hide(){this.last=null},edit(d){this.draft={...d}}},
   ArcGame:{performance:()=>({profile:'medium',fps:53,frames:1240,seconds:22,p95Ms:35,over40Ms:100,worstMs:80})}});
 window.window=window;window.TurnoLAN={};window.UTRelay={available:()=>true};
 const ctx=vm.createContext(window);
-for(let f of ['roster','profile','campaign-stills','campaign','wave-hud','ui'])vm.runInContext(fs.readFileSync(src+f+'.js','utf8'),ctx,{filename:f+'.js'});
+for(let f of ['three','roster','custom-hero','profile','actor-data','zones','combat','campaign-stills','campaign','wave-hud','ui'])vm.runInContext(fs.readFileSync(src+f+'.js','utf8'),ctx,{filename:f+'.js'});
 const ui=window.ArcUI;
 const click=id=>{assert.ok($(id),'Missing '+id);$(id).click()};
 let lastReq,pauses=0,tries=0,replays=0;
+const roster=[
+ {id:'edo',active:true,name:'Edo Ramo',world:1,unlocked:true},
+ {id:'salo',name:'Salo Beriso',world:2,unlocked:false},
+ {id:'aaron',name:'Aron Velaj',world:3,unlocked:false},
+ {id:'skanderbeg',price:7000000,world:0,sword:true,name:'Skanderbeg',unlocked:false},
+ {id:'custom',price:5000000,world:0,name:'Personalizzato',unlocked:false}
+];
 ui.init({
  start(req){
   lastReq=req;if(req.mode==='arcade')ui.showLoading(req.world,req.level);
@@ -74,9 +88,18 @@ ui.init({
  },
  pause:()=>pauses++,stageRecord:l=>l===1?950:0,
  campaignCompleted:()=>true,replayEnding:()=>replays++,retry:()=>tries++,
+ createHero(design){
+  const result=window.ArcEconomy.createHero(design);
+  if(result.ok){
+   roster.find(h=>h.id==='custom').unlocked=true;
+   ui.setHeroes(roster);
+  }
+  return result
+ },
+ shopStatus:()=>window.ArcCombat.menuStore.status(),
  menu:()=>ui.openMenu(),coopLeave:()=>ui.openMenu()
 });
-ui.setHeroes([{id:'edo',active:true,name:'Edo Ramo',world:1,unlocked:true},{id:'skanderbeg',price:7000000,world:0,sword:true,name:'Skanderbeg',unlocked:false}]);
+ui.setHeroes(roster);
 ui.openMenu();click('homeContinue');assert.equal(ui.screen,'play');assert.equal(lastReq.level,1);
 t=1100;ui.updateHUD({remaining:10});assert.equal($('lessonTip').textContent,'Muovi il joypad');
 $('joy').fire('pointerdown');assert.equal($('lesson').hidden,true);$('joy').fire('pointerup');
@@ -98,9 +121,73 @@ $('fire').fire('pointerdown');assert.equal(ui.input.fire,true);window.fire('blur
 ui.showGame();ui.finish(true,{score:950,prevRecord:500,kills:10,earnedLek:250000,spentLek:100000});
 assert.match($('panelBody').textContent,/Nuovo record/);assert.match($('panelBody').textContent,/250.000 Lek/);
 ui.finish(true,{saved:false,level:2});assert.match($('panelBody').textContent,/non salvato/);assert.ok(!$('nextBtn'));click('retryBtn');assert.equal(tries,1);
-ui.openMenu();click('homeSettings');assert.match($('panelBody').textContent,/Salvataggi/);assert.match($('panelBody').textContent,/53 fps/);ui.back();
+ui.openMenu();click('homeSettings');assert.match($('panelBody').textContent,/Salvataggi/);assert.match($('panelBody').textContent,/53 fps/);
+assert.equal(ui.shipMotion(),true);
+$('shipMotion').checked=false;
+$('shipMotion').fire('change');
+assert.equal(ui.shipMotion(),false);
+assert.equal(window.UTProfile.read('turno.settings').shipMotion,false);
+ui.back();
+click('homeHeroes');
+const card=id=>find($('heroChoices'),n=>n.dataset.hero===id);
+assert.match(card('edo').textContent,/100 HP/);
+assert.match(card('salo').textContent,/110 HP · \+10%/);
+assert.match(card('aaron').textContent,/115 HP · \+15%/);
+assert.match(card('skanderbeg').textContent,/200 HP/);
+card('custom').click();
+assert.equal(window.UTHeroPreview.last.id,'custom');
+assert.equal(window.UTHeroPreview.last.unlocked,false);
+assert.match($('panelBody').textContent,/5\.000\.000 Lek/);
+click('openCreator');
+assert.equal(ui.screen,'customHero');
+click('customReview');
+assert.match($('panelBody').textContent,/Aspetto definitivo/);
+ui.back();
+assert.ok($('customReview'));
+ui.back();
+assert.equal(ui.screen,'heroes');
+assert.equal(window.ArcEconomy.points,10000000);
+card('custom').click();click('openCreator');
+const build=$('panelBody').querySelector('[data-field="build"]');
+find(build,n=>n.dataset.value==='2').click();
+click('customReview');
+const confirm=$('customConfirm');
+confirm.click();confirm.click();
+assert.equal(ui.screen,'heroes');
+assert.equal(window.ArcEconomy.points,5000000);
+assert.equal(window.ArcEconomy.customHero.build,2);
+card('custom').click();
+assert.ok(!$('openCreator'));
+ui.back();
+click('homeStore');
+find($('panelBody'),n=>n.dataset.storeTab==='POTENZIAMENTI').click();
+assert.equal($('upgradeItem').value,'pistol');
+const buy=key=>find($('panelBody'),n=>n.dataset.gear===key);
+for(let i=0;i<3;i++){
+ t+=400;
+ const action=buy('damage');
+ action.click();action.click();
+ buy('damage').click();
+ assert.equal(window.ArcEconomy.gearStats('pistol')[0].level,i+1);
+}
+assert.equal(buy('damage').disabled,true);
+assert.equal(window.ArcEconomy.points,3200000);
+$('upgradeItem').value='mp5';$('upgradeItem').fire('change');
+for(const key of ['rate','reload']){
+ t+=400;
+ buy(key).click();
+ assert.equal(window.ArcEconomy.gearStats('mp5').find(item=>item.id===key).level,1);
+}
+assert.equal(window.ArcEconomy.points,2600000);
+assert.equal(window.ArcEconomy.gearStats('mp5')[0].level,0);
+click('storeDone');
 click('homeHeroes');find($('heroChoices'),n=>n.dataset.hero==='skanderbeg').click();click('trySkanderbeg');
 assert.equal(lastReq.trial,true);ui.updateHUD({trial:true,weapon:'sword',trialSeconds:32});
+assert.equal($('hpValue').textContent,'200/200');
+ui.updateHUD({hp:100,maxHp:200});
+assert.equal($('hpBar').style.transform,'scaleX(0.5)');
+assert.equal($('healthMeter').getAttribute('aria-valuemax'),'200');
+assert.equal($('hpValue').textContent,'100/200');
 assert.equal($('countValue').textContent,'32 s');assert.equal($('lesson').hidden,false);
 click('pauseBtn');assert.equal($('pauseStore'),undefined);assert.equal($('pauseHeroToggle'),undefined);click('resumeBtn');
 ui.finish(true,{trial:true});click('trialAgain');assert.equal(ui.screen,'play');
@@ -112,9 +199,15 @@ ui.updateHUD({rivalHp:0});assert.equal($('bossPhase').textContent,'FURIA');
 ui.finish(true,{level:13});click('replayEnding');assert.equal(replays,2);
 ui.openMenu();click('homeCoop');click('coopJoin');$('coopCode').value='0123 4567';$('coopCode').fire('input');assert.equal($('coopCode').value,'01234567');click('coopConnect');
 ui.coopStatus('connected',{level:13,variant:'B'});ui.showLoading('parliament',13);ui.showGame();
+ui.updateHUD({mateDown:false,mateMaxHp:200,mateHp:150});
+assert.match($('mateInfo').textContent,/150\/200/);
+assert.equal($('mateBar').style.transform,'scaleX(0.75)');
 ui.updateHUD({level:13,mateDown:true,aidStatus:'up',aidDistance:10,aidBearing:2,mateFloor:3});
 assert.equal($('rescueHint').textContent,'↑ Sali · P3');
 ui.updateHUD({mateDown:true,mateRevive:.25});assert.equal($('reviveSeconds').textContent,'Resta vicino · 1,5 s');
+ui.updateHUD({mateDown:false,mateRevive:0,mateMaxHp:200,mateHp:100});
+assert.equal($('mateBar').style.transform,'scaleX(0.5)');
+assert.match($('mateInfo').textContent,/100\/200/);
 ui.coopStatus('reconnecting',{seconds:30});assert.equal($('reconnect').hidden,false);assert.equal(ui.screen,'play');assert.ok('inert' in $('interface').attributes);
 $('fire').fire('pointerdown');assert.equal(ui.input.fire,false);
 ui.coopStatus('reconnecting',{seconds:20});assert.equal($('reconnectTime').textContent,'20 s');
@@ -122,4 +215,4 @@ ui.coopStatus('restored',{});assert.equal($('reconnect').hidden,true);assert.ok(
 ui.finish(true,{mode:'coop',level:2,kills:18,personalKills:10,mateKills:8,rescues:2,mateRescues:1,saved:false});assert.match($('panelBody').textContent,/2 soccorsi/);assert.match($('panelBody').textContent,/non salvato/);assert.ok($('coopNext'));
 ui.coopStatus('reconnecting',{seconds:12});ui.coopStatus('closed','Problema di rete');assert.equal($('reconnect').hidden,true);assert.equal(ui.screen,'coopResult');click('coopRetry');assert.equal(ui.screen,'coop');
 ui.coopStatus('reconnecting',{seconds:10});click('leaveReconnect');assert.equal($('reconnect').hidden,true);assert.equal(ui.screen,'coop');
-console.log('PASS: tutorial, 150 short taps, pause/cancel, trial, saved:false, recap, settings/profile, replay, variant, co-op, rescue, reconnect.');
+console.log('PASS: hero stats, editor, single purchase, upgrades, motion, tutorial, 150 short taps, pause/cancel, trial, saved:false, recap, settings/profile, replay, variant, co-op, rescue, reconnect.');

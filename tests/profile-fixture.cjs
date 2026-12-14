@@ -29,6 +29,40 @@ function load(g, scripts, automate=false) {
       const marker='return {prepareStage,skipOpening,';
       assert.ok(code.includes(marker));
       code = code.replace(marker, marker+`
+        arcadeModifiers(id) {
+          return {
+            speed:heroStats(player.heroId).speed,
+            power:powerFactor(player,id),
+            rate:itemFactor(id,'rate'),
+            reload:itemFactor(id,'reload')
+          };
+        },
+        bossSample(wave,flaming,guest) {
+          const gear = guest ? mate : host;
+          const owner = gear.owner;
+          const position = {x:owner.x,y:owner.y,z:owner.z+(wave?5:1.55)};
+          const actor = {hp:10000,maxHp:10000,p:position,model:{},isBoss:true,recipe:{},phase:1,impactDir:{}};
+          npcs.push(actor);
+          const old = overdrive;
+          overdrive = flaming ? 15 : 0;
+          gear.slashYaw=0;
+          gear.struck.clear();
+          if (wave) {
+            const front=waves[+guest];
+            front.struck.clear();
+            launchWave(front,gear,.35);
+            stepWave(front,.35);
+            stopWave(front);
+          } else {
+            gear.slash=0;
+            gear.slashProgress=.30;
+            stepSlash(gear,.4);
+            gear.slashProgress=-1;
+          }
+          overdrive=old;
+          npcs.pop();
+          return actor.maxHp-actor.hp;
+        },
         resolveEncounter(enemy, guest) {
           const contact = makeContact();
           contact.at.copy(enemy.p);
@@ -50,9 +84,9 @@ function gameStore(localStorage = storage(), engine=false, automate=false) {
   g.window=g;
   g.self=g;
   vm.createContext(g);
-  load(g,['profile']);
+  load(g,['custom-hero','profile']);
   if (engine) {
-    load(g,['three','roster','boss-encounters','worlds','parliament','actor-data','combat'],automate);
+    load(g,['three','roster','boss-encounters','worlds','parliament','actor-data','sword-pose','zones','combat'],automate);
     g.ArcActors = {
       create(look) {
         return {archetypeId:look.archetypeId,root:new g.THREE.Group(),dispose(){},update(){},setBossPhase(){},eyePosition:v=>v,eyeHeight:1.55};
@@ -65,10 +99,10 @@ function gameStore(localStorage = storage(), engine=false, automate=false) {
 function makeGame(g, kind, opts) {
   const scene=new g.THREE.Scene();
   const world=g.ArcWorld.create(kind,scene,{stage:kind==='parliament' ? opts.level-9 : 4});
-  const player={...world.spawn,yaw:0,vy:0};
-  const partner={...player,x:player.x+.8};
+  const player={...world.spawn,yaw:0,vy:0,heroId:opts.heroId||'edo'};
+  const partner={...player,x:player.x+.8,heroId:opts.partnerId||'edo'};
   const game=g.ArcCombat.create({scene, world, player, partner, ...opts});
   return {game,player,partner,world};
 }
 
-module.exports = {gameStore,storage,makeGame,solo,pair,slots};
+module.exports = {gameStore,storage,makeGame,load,solo,pair,slots};

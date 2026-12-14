@@ -5,9 +5,29 @@
  if(!host.THREE)return;
  const T=host.THREE,{clamp,lerp:mix,smoothstep:ease}=T.MathUtils;
  const v=()=>new T.Vector3(),q=()=>new T.Quaternion(),Y=v().set(0,1,0);
+ const palmsDown={};
+ for(const side of ['L','R']){
+  const sign=side==='L'?1:-1;
+  palmsDown[side]=q().setFromRotationMatrix(new T.Matrix4().makeBasis(
+    v().set(0,sign,0),v().set(0,0,-1),v().set(-sign,0,0)
+  ));
+ }
  const unit=n=>clamp(Number(n)||0,0,1);
+ // The palm faces up under the remote, fingertips along its underside.
+ // In device space +Y faces the buttons and +Z points towards the TV.
+ const palmUp=q().setFromRotationMatrix(new T.Matrix4().makeBasis(
+  v().set(0,-1,0),v().set(0,0,-1),v().set(1,0,0)
+ )).premultiply(q().setFromAxisAngle(v().set(0,0,1),.18));
+ const cradle=[
+  [[-13,-18,18],[4,-20,12],[4,-17,31]],
+  [[4,0,1],[0,0,0],[0,0,0]],
+  [[4,0,2],[0,0,0],[0,0,0]],
+  [[0,0,5],[-7,0,0],[-4,0,0]],
+  [[0,0,9],[-7,0,0],[-11,0,4]]
+ ];
 
  // Cutscene-only meshes have a lifetime separate from the shared actor cache.
+ const lecternPalm=[[[25,12,16],[22,6,9],[7,1,6]],...cradle.slice(1)];
  function wardrobe(){
   const geometries=new Set(),materials=new Set();
   function finish(color,roughness=.69,metalness=.07){
@@ -134,7 +154,7 @@
   const housing=finish(0x19232b,.48),keys=finish(0xf1dfbc,.56),ring=finish(0x8e9fa8,.3,.44);
   const red=finish(0xe2291f,.34),light=finish(0xff311f);
   light.emissive.set(0xff2307);
-  const shape=new T.Shape(),r=.012,w=.033,l=.109;
+  const shape=new T.Shape(),r=.012,w=.0225,l=.109;
   shape.moveTo(-w+r,-l);shape.lineTo(w-r,-l);shape.quadraticCurveTo(w,-l,w,-l+r);
   shape.lineTo(w,l-r);shape.quadraticCurveTo(w,l,w-r,l);shape.lineTo(-w+r,l);
   shape.quadraticCurveTo(-w,l,-w,l-r);shape.lineTo(-w,-l+r);shape.quadraticCurveTo(-w,-l,-w+r,-l);
@@ -142,12 +162,13 @@
   shell.center().rotateX(-Math.PI/2);
   mesh(device,shell,housing);
   const disc=new T.CylinderGeometry(.005,.005,.004,12);
-  for(let i=0;i<9;i++)mesh(device,disc,keys,((i%3)-1)*.018,.012,.074-.015*Math.floor(i/3));
-  mesh(device,disc,red,-.019,.012,.093).scale.setScalar(1.35);
-  mesh(device,new T.TorusGeometry(.015,.003,6,24),ring,0,.013,.012).rotation.x=-Math.PI*.5;
-  mesh(device,disc,red,0,.013,.012).scale.set(1.55,1,1.55);
+  for(let i=0;i<9;i++)mesh(device,disc,keys,((i%3)-1)*.014,.012,.074-.015*Math.floor(i/3));
+  mesh(device,disc,red,-.013,.012,.093).scale.setScalar(1.35);
+  mesh(device,new T.TorusGeometry(.011,.002,6,24),ring,.007,.012,.005).rotation.x=-Math.PI*.5;
+  const button=mesh(device,disc,red,.009,.014,.005);
+  button.name='Canale';button.scale.set(1.55,1.45,1.55);
   mesh(device,new T.SphereGeometry(.0034,10,6),light,0,.002,.112);
-  return {device,light}
+  return {device,light,button}
  }
 
  function create(look,role='hero'){
@@ -166,6 +187,7 @@
   const target=v(),pole=v(),end=q(),invHip=q(),invChest=q(),chestPos=v();
   const handRot=new T.Euler(0,0,0,'YXZ'),freeRot=q(),wrist=q(),blend=v();
   const support=v(),gesturePos=v(),gestureRot=q();
+  const fingers=[];
   const walkState={x:0,y:0,z:0,yaw:0,aimYaw:0,speed:0,vz:0,slashProgress:-1,flaming:false};
   const action={reloadProgress:-1};
   let prop=null,disposed=false,sitting=false;
@@ -176,6 +198,15 @@
    prop=spine.children.find(c=>c.userData?.weapon==='pistol');
    prop.name='Oggetto di scena';
    remote.device.visible=true;
+   // Save both poses once, then interpolate without rebuilding the rig.
+   if(!fingers.length){
+    for(let f=0;f<5;f++)for(let j=0;j<3;j++){
+     const bone=bones['fL'+f+j];
+     fingers.push({bone,closed:bone.quaternion.clone()})
+    }
+    shapeHand('L',cradle);
+    for(const finger of fingers)finger.open=finger.bone.quaternion.clone()
+   }
    for(const side of ['L','R']){
     const sign=side==='L'?1:-1;
     const z=side==='L'?.53:.43;
@@ -199,13 +230,22 @@
    spine.rotation.set(.08+.008*breath+.098*lean-.084*rotate,-.86*rotate+.014*breath,.065*lean,'YXZ');
    chestPos.copy(spine.position).applyQuaternion(hips.quaternion).add(hips.position);
    invChest.copy(spine.quaternion).invert().multiply(invHip);
-   // The remote follows the small press and returns onto the cushion.
-   const put=ease(turn,0,.52),wobble=1-put,reach=ease(lift,.08,.54);
+   // The wrist carries the remote down, slides free, then the housing
+   // lands on the cushion (top 0.451 m, shell half-height 0.011 m).
+   const put=ease(turn,0,.475),wobble=1-put,reach=ease(lift,.08,.54);
+   const release=ease(turn,.355,.515),drop=ease(turn,.47,.675);
    const control=remote.device;
-   control.position.set(.314+.087*put,.996+.055*zap-.529*put+.01*wobble*breath,.511-.393*put+.022*zap);
-   control.rotation.set(-.28*wobble-.14*zap,-.28-.06*put,-.29*wobble,'YXZ');
+   control.position.set(.305+.025*put-.009*release,
+    .996+.012*zap-.312*put-.222*drop+.006*wobble*breath,
+    .494-.357*put+.005*zap);
+   control.rotation.set(-.28*wobble-.039*zap,-.28+.18*put,-.29*wobble,'YXZ');
    remote.light.emissiveIntensity=.1+zap*4;
-   if(put<1)bones.fL00.rotation.x=.33-.19*zap;
+   remote.button.position.y=.014-.0015*zap;
+   for(const {bone,open,closed} of fingers)bone.quaternion.copy(open).slerp(closed,reach);
+   if(zap>0){
+    bones.fL01.rotation.z+=zap*Math.PI/30;
+    bones.fL02.rotation.z+=zap*Math.PI/15;
+   }
 
    // A screen-only motion borrowed from the in-game gesture track.
    // No call to combat or change to the selected loadout.
@@ -235,17 +275,30 @@
    end.slerp(freeRot,1-grip);
    pole.set(-.79,-.67,-.5);
    solve(arms.R,target,pole,end);
-   target.set(.021,-.024,-.092).applyQuaternion(control.quaternion).add(control.position).sub(chestPos).applyQuaternion(invChest);
+   target.set(.019+.087*release,-.045+.222*drop,-.1+.05*release).applyQuaternion(control.quaternion).add(control.position).sub(chestPos).applyQuaternion(invChest);
    target.lerp(blend.copy(support).applyQuaternion(prop.quaternion).add(prop.position),reach);
    target.y+=.23*Math.sin(reach*Math.PI);
    target.z+=.11*Math.sin(reach*Math.PI);
-   end.setFromEuler(handRot.set(-1.38,-.1,-.38,'YXZ')).premultiply(control.quaternion).premultiply(invChest);
+   end.copy(palmUp).premultiply(control.quaternion).premultiply(invChest);
    handRot.set(-.83,.24,-.98,'YXZ');
    if(play)reloadRig.wrist(handRot);
    wrist.setFromEuler(handRot).premultiply(prop.quaternion);
    end.slerp(wrist,reach);
    pole.set(.72,-.75,-.29);
    solve(arms.L,target,pole,end)
+  }
+  function lectern(gesture){
+   // Solve both wrists against the actual brass rim of the podium.
+   chestPos.copy(spine.position).applyQuaternion(hips.quaternion).add(hips.position);
+   invChest.copy(spine.quaternion).invert().multiply(invHip.copy(hips.quaternion).invert());
+   for(const side of ['L','R']){
+    const sign=side==='L'?1:-1,lift=side==='R'?ease(gesture,.28,.84):0;
+    shapeHand(side,lecternPalm);
+    target.set(sign*.195,1.208+.185*lift,.236-.083*lift).sub(chestPos).applyQuaternion(invChest);
+    end.copy(palmsDown[side]).premultiply(invChest);
+    pole.set(sign*.84,-.35,-.65);
+    solve(arms[side],target,pole,end)
+   }
   }
   function pose(options={}){
    if(disposed)return;
@@ -280,6 +333,7 @@
      bones.handR.rotation.z+=.26*gesture;
      bones.foreL.rotation.x-=.47*gesture;
      bones.armL.rotation.z+=.12*gesture;
+     if(villain&&options.lectern)lectern(gesture);
     }
    }
    const facing=(seated?1:.82)*yaw*(1-lookAcross)-1.04*lookAcross;

@@ -4,6 +4,34 @@
   const MAX_PROPS=8, AMBUSH_RANGE=3.4, RISE=.45, WALL_RISE=.36, MUTATION=1.35;
   const levels = [10, 20, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80];
   const profile = window.UTProfile;
+  const statsByHero = new Map([
+    ['edo',100,0], ['salo',110,.10], ['aaron',115,.15], ['skanderbeg',200,0], ['custom',100,0]
+  ].map(([id,maxHp,bonus]) => [id, Object.freeze({id, maxHp, bonus, speed:1+bonus, damage:1+bonus})]));
+  const heroStats = id => statsByHero.get(id) || statsByHero.get('edo');
+  const hpFractions = new WeakMap();
+  function applyHero(owner, id) {
+    const stats = heroStats(id);
+    const previous = hpFractions.get(owner);
+    // Keep an unrounded fraction across swaps. Recompute only when gameplay
+    // actually changed HP, so switching repeatedly never heals a character.
+    const unchanged = previous && previous.hp === owner.hp && previous.max === owner.maxHp;
+    const max = Number.isFinite(owner.maxHp) && owner.maxHp > 0 ? owner.maxHp : 100;
+    const ratio = unchanged ? previous.ratio :
+      Number.isFinite(owner.hp) ? Math.min(1,Math.max(0,owner.hp/max)) : 1;
+    owner.heroId = stats.id;
+    owner.heroBonus = stats.bonus;
+    owner.maxHp = stats.maxHp;
+    owner.hp = ratio * stats.maxHp;
+    owner.sword = stats.id === 'skanderbeg';
+    hpFractions.set(owner, {hp:owner.hp, max:owner.maxHp, ratio});
+    return stats;
+  }
+  function beginHero(owner, trial = false) {
+    const id = trial ? 'skanderbeg' : (owner.heroId || (owner.sword ? 'skanderbeg' : 'edo'));
+    const stats = applyHero(owner, id);
+    owner.hp = stats.maxHp;
+    owner.invulnerable = false;
+  }
   const variantName = () => profile.read('turno.finale','A');
   const quota = (level, variant = variantName()) => level === 13 && variant === 'B' ? 48 : levels[level-1];
   const coopQuota = (level, variant) => Math.round(quota(level, variant) * 1.2);
@@ -75,10 +103,52 @@
   function commitLedger(changes) {
     const next = {...ledger, ...changes};
     if (!profile.write(ledgerKey,next)) return false;
-    ledger = next;
+    ledger = profile.read(ledgerKey);
     return true;
   }
   const saveFailed = 'Salvataggio non riuscito. Nessun addebito.';
+  const gearLabels = {damage:'Danno', rate:'Frequenza', reload:'Velocità ricarica'};
+  const gearStep = 3;
+  function gearFactor(id,key) {
+    const level = ledger.gear[id]?.[key] || 0;
+    return 1 + level * gearStep / 100;
+  }
+  function gearStats(id) {
+    if (id !== 'pistol' && !ledger.owned.includes(id)) return [];
+    return profile.gearKeys.map(key => {
+      const level = ledger.gear[id]?.[key] || 0;
+      const max = profile.gearLimit;
+      const price = level < max ? (level+1)*300000 : 0;
+      return {id:key, name:gearLabels[key], level, max,
+        percent:level*gearStep, nextPercent:Math.min(level+1,max)*gearStep,
+        price, can:level<max && ledger.points>=price};
+    });
+  }
+  let lastUpgrade = null;
+  function upgrade(id, key, displayedLevel) {
+    const row = gearStats(id).find(item => item.id === key);
+    if (!row) return {ok:false,msg:'Potenziamento non disponibile.'};
+    if (row.level === row.max) return {ok:false,msg:'Livello massimo raggiunto.'};
+    if (!row.can) return {ok:false,msg:'Lek insufficienti.'};
+    const now = performance.now();
+    const repeated = displayedLevel == null && lastUpgrade?.id === id &&
+      lastUpgrade.key === key && now-lastUpgrade.time < 350;
+    if (repeated || (displayedLevel != null && displayedLevel !== row.level))
+      return {ok:false,msg:'Potenziamento già registrato.'};
+    const gear = {...ledger.gear,[id]:{...ledger.gear[id],[key]:row.level+1}};
+    if (!commitLedger({points:ledger.points-row.price,gear})) return {ok:false,msg:saveFailed};
+    lastUpgrade = {id,key,time:now};
+    return {ok:true,msg:row.name+' +'+row.nextPercent+'%'};
+  }
+  function createHero(design) {
+    const custom = window.UTCustom;
+    if (ledger.customHero) return {ok:false,message:'Il tuo personaggio è già definitivo.'};
+    if (!custom?.valid(design)) return {ok:false,message:'Aspetto non valido.'};
+    if (ledger.points < custom.price) return {ok:false,message:'Lek insufficienti.'};
+    if (!commitLedger({points:ledger.points-custom.price,customHero:{...design}}))
+      return {ok:false,message:saveFailed};
+    return {ok:true,message:'Personaggio creato.',hero:{...ledger.customHero}};
+  }
   const economy = Object.freeze({
     format:n=>lekDigits.format(amount(n))+' Lek',
     get points(){return ledger.points},
@@ -86,7 +156,9 @@
     get adrenaline(){return ledger.adrenaline},
     get akUnlocked(){return false},
     get pistolKills(){return 0},
-    ownsHero:id=>id==='skanderbeg' && ledger.skanderbeg,
+    ownsHero:id=>id==='custom' ? !!ledger.customHero : id==='skanderbeg' && ledger.skanderbeg,
+    get customHero(){return ledger.customHero ? {...ledger.customHero} : null},
+    createHero,gearStats,upgrade,
     buyHero(id, price) {
       if (id !== 'skanderbeg' || price !== 7000*LEK) return {ok:false,message:'Personaggio non disponibile.'};
       if (ledger.skanderbeg) return {ok:true};
@@ -99,6 +171,14 @@
   // Catalogue for the store UI. Prices and texts are read-only copies.
   const shopStats=id=>({damage:kit[id].power*(kit[id].pellets||1),rpm:Math.round(60/kit[id].wait),
     clip:kit[id].capacity,reserve:kit[id].reserve,pen:kit[id].pen||1});
+  function upgradedStats(id) {
+    if (!Object.prototype.hasOwnProperty.call(kit,id)) return null;
+    const stats = shopStats(id);
+    stats.damage = rounded(stats.damage * gearFactor(id,'damage'));
+    stats.rpm = Math.round(60 * gearFactor(id,'rate') / kit[id].wait);
+    if (kit[id].reload) stats.reload = rounded(kit[id].reload / gearFactor(id,'reload'));
+    return stats;
+  }
   const catalog={
     stats:Object.fromEntries(ORDER.filter(id=>kit[id]).map(id=>[id,shopStats(id)])),
     weapons:SHOP_WEAPONS.map(id=>({id,name:kit[id].name,price:kit[id].price,stats:shopStats(id)})),
@@ -534,7 +614,7 @@
     level = clamp(Math.floor(level) || 1, 1, levels.length);
     const training=mode==='training',coop=mode==='coop';
     trial = !!trial && training;
-    if (trial) player.sword = true;
+    beginHero(player,trial);
     const soloWallet = !trial && !coop;
     const startingLek = soloWallet ? economy.points : 0;
     let earnedLek = 0, retryCreditAfter = 0;
@@ -615,11 +695,7 @@
     const sectors=['A','B','C'];
     let stage=0;
     if(training)world.openSectorGate?.(true);
-    if(!Number.isFinite(player.maxHp)||player.maxHp<=0)player.maxHp=100;
-    player.hp=player.maxHp;
-    if(coop){
-      player.hp=player.maxHp=partner.hp=partner.maxHp=100;partner.invulnerable=false;
-    }
+    if(coop)beginHero(partner);
     let reviveTime=0,mateGrace=0;
     let score=0, spawned=0, kills=0, tauntBatch=0, wave=1, waveStart=0, nextSpawn=.38;
     let previousAnchors=null,sites=[],squads=[],recentSites=[];
@@ -665,10 +741,12 @@
     // Read the active hero on demand so a switch in pause applies immediately.
     // Presets are relative to the starting hero, never to the last selection.
     function heroFactor(owner=player){
-      const bonus=owner.heroBonus;
-      return bonus===.03||bonus===.06?1+bonus:1;
+      return heroStats(owner.heroId).damage;
     }
-    const reloadTime=id=>kit[id].reload*(soloWallet&&economy.has('speed')?.75:1);
+    const itemFactor = (id,key) => soloWallet ? gearFactor(id,key) : 1;
+    const powerFactor = (owner,id) => heroFactor(owner) * itemFactor(id,'damage');
+    const reloadTime = id => kit[id].reload * (soloWallet && economy.has('speed') ? .75 : 1) /
+      itemFactor(id,'reload');
     function reloadProgress(m){
       return m&&m.duration>0&&m.until>age?clamp(1-(m.until-age)/m.duration,0,1):-1;
     }
@@ -771,7 +849,7 @@
           m.stamina=Math.min(STAMINA_MAX,m.stamina+rest);
           if(m.stamina>=1.5)m.exhausted=false;
         }
-        const factor=heroFactor(owner);
+        const factor=heroStats(owner.heroId).speed;
         const maxSpeed=factor*(attacking ? .52 : 1)*(2.10+.75*Math.max(0,forward)+.30*Math.min(0,forward))*
           (soloWallet&&economy.has('speed')?1.3:1)*(m.sprinting?SPRINT_FACTOR:1);
         const speed=!canMove||magnitude<=.06?0:maxSpeed*Math.pow((magnitude-.06)/.94,1.28);
@@ -824,6 +902,24 @@
     const enemyVoices=seeded(level*31103+37),entryDraw=seeded(level*13591+(training?11:53));
     const propOrigin=new THREE.Vector3(),propDir=new THREE.Vector3(),propEdge=new THREE.Vector3();
     const healthBars=window.UTEncounters.eliteBars(group,capacity+1);
+    const hazardHit = makeContact();
+    const hazards = window.UTHazards?.create({
+      world,scene,player,partner,emit,groundFoot,enemies:()=>npcs,
+      damageEnemy(enemy,amount,guest,origin,kind) {
+        if (finished || enemy.hp <= 0 || enemy.falling || enemy.pendingImpact ||
+            !Number.isFinite(amount) || amount <= 0) return;
+        // The zone has already checked floor and visibility. Resolve a torso
+        // contact here so the same score, phase and pickup rules run once.
+        const position = enemy.p;
+        hazardHit.at.set(position.x,position.y+.9*(enemy.scale||1),position.z);
+        hazardHit.direction.subVectors(hazardHit.at,origin);
+        if (hazardHit.direction.lengthSq()<1e-8) hazardHit.direction.set(0,1,0);
+        else hazardHit.direction.normalize();
+        hazardHit.normal.copy(hazardHit.direction).negate();
+        damage(enemy,amount,kind,hazardHit,null,null,1,!!guest);
+        notify();
+      }
+    });
     const scratchA=new THREE.Vector3(),scratchB=new THREE.Vector3();
     const clawContact={direction:new THREE.Vector3(),normal:new THREE.Vector3(),at:new THREE.Vector3(),zone:'shoulders',capsuleT:.5};
     const bosses=[];
@@ -903,7 +999,7 @@
       const ammoTable={};if(!gear.sword)for(const id of available){const m=magazines[id];ammoTable[id]=[m.rounds,m.reserve]}
       return {hp:player.hp,maxHp:player.maxHp,pickupFood,
         sword:gear.sword,slash:gear.slash,slashProgress:gear.slashProgress,flaming:gear.sword&&overdrive>0,
-        mateHp:partner?.hp||0,down:coop&&player.hp<=0,mateDown:coop&&partner.hp<=0,
+        mateHp:partner?.hp||0,mateMaxHp:partner?.maxHp||0,down:coop&&player.hp<=0,mateDown:coop&&partner.hp<=0,
         revive:coop&&player.hp<=0?reviveTime/2:0,mateRevive:coop&&partner.hp<=0?reviveTime/2:0,
         personalKills,mateKills:other?.personalKills||0,mateWeapon:other?.activeWeapon,
         rescues:gear.rescues,mateRescues:other?.rescues||0,
@@ -1162,7 +1258,7 @@
     // torn often enough bursts.
     function hitCorpse(e,power,source,contact,muzzle,guest=false) {
       if(!e.rag||e.gibbed)return;
-      if(e.ambush&&wake(e,true)){damage(e,power,source,contact,null,muzzle,heroFactor(guest?partner:player),guest);return}
+      if(e.ambush&&wake(e,true)){damage(e,power,source,contact,null,muzzle,powerFactor(guest?partner:player,source),guest);return}
       e.rag.impulseAt(contact.at,contact.direction,(RAG_FORCE[source]||30)*.8*(hollow?1.35:1));
       const gore=GORE[source]||1,key=zoneGroup(contact.zone);
       const zones=e.zones||(e.zones={}),after=(zones[key]||0)+power*gore*(hollow?1.4:1);zones[key]=after;
@@ -1770,6 +1866,7 @@
     }
     function endTrainingEnemies() {
       if(!training || finished)return;
+      hazards?.reset();
       for(const w of waves)stopWave(w);
       for(const e of npcs)recycle(e);
       npcs.length=0;total=0;kills=host.personalKills=host.tauntKills=0;score=targetHits*25;spawned=0;waveEnd=0;squads=[];nextSpawn=.1;notify();
@@ -1814,7 +1911,8 @@
       }
       notify();return !!targets.length;
     }
-    function markTarget(t) {
+    function markTarget(t,guest=false) {
+      if (t?.hazard) return hazards?.trigger(t,guest);
       if(!t||t.cooldown>0)return;
       t.cooldown=.42;targetHits++;score+=25;t.core.color.setHex(0xffc258);
       emit('hit',{at:{...t.p}});notify();
@@ -1976,7 +2074,8 @@
       // Store raw power and the shooter's multiplier separately through flight
       // and slow motion. Scale health loss just once, independently of wounds.
       const bladeHit=source==='sword'&&!!opts?.planeNormal;
-      const hitPower=power*factor;
+      const burningBlade = bladeHit && opts.flaming;
+      const hitPower=power*factor*(burningBlade && e.isBoss ? 2 : 1);
       // Every zone accumulates gore-weighted damage (hollow points tear 40% more).
       // A limb that crosses its threshold comes off; the trunk bursts.
       const gore=GORE[source]||1,key=zoneGroup(contact.zone),kind=key==='head'||key==='torso'?key:key.slice(0,-1);
@@ -2021,6 +2120,7 @@
       let split=false;
       if(bladeHit){
         const {planeNormal,flaming}=opts;
+        if (flaming) hazards?.flame(e.p,guest);
         split=!!cuts?.hit(e,at,planeNormal,direction,flaming,killed);
         emit('swordHit',{targetId:e.id,lookIndex:e.lookIndex,elite:!!e.isElite,yaw:e.yaw,center:e.p,at,
           planeNormal,direction,flaming,killed,split,wave:!!opts.wave,partner:guest});
@@ -2320,6 +2420,8 @@
         probe.copy(coarse).addScaledVector(direction,-hit);
         if(probe.lengthSq()<=.49*.49){best=hit;npc=null;target=t;capsule=null}
       }
+      const prop = hazards?.ray(origin,direction,best);
+      if (prop) return {npc:null,target:prop.target,distance:prop.distance,capsule:null};
       // The touch-friendly silhouette can catch a near miss, but an adjacent
       // sleeve's tolerance must never claim a shot that really intersects the head.
       if(!npc&&!target&&nearNpc)return {npc:nearNpc,target:null,distance:nearDistance,capsule:nearShape};
@@ -2397,7 +2499,7 @@
       }
       return hit;
     }
-    function blastEffects(at,flight) {
+    function blastEffects(at,flight,guest=false) {
       let surface=null;
       if(world.probe&&flight){
         const back=blastProbe.copy(at).addScaledVector(flight,-.35);surface=world.probe(back,flight,.7);
@@ -2417,7 +2519,7 @@
       kickBodies(at,RAG_FORCE.launcher||165,6);
       for(const t of targets){
         const center=blastCenter.set(t.p.x,t.p.y+1.28,t.p.z);
-        if(center.distanceTo(at)<2.8&&canSee(at,center))markTarget(t);
+        if(center.distanceTo(at)<2.8&&canSee(at,center))markTarget(t,guest);
       }
     }
     function explosion(at,power,direct,flight,muzzle,factor=heroFactor(),guest=false) {
@@ -2436,7 +2538,7 @@
         pendingBurst.active=true;pendingBurst.at.copy(at);pendingBurst.hasFlight=!!flight;
         if(flight)pendingBurst.flight.copy(flight);
       }
-      else blastEffects(at,flight);
+      else blastEffects(at,flight,guest);
       checkEnd();notify();
     }
     // The blade is a finite segment. Sample the same curve as the two-hand
@@ -2499,6 +2601,7 @@
       const fraction=wavePath(o,waveEndPoint),to=until*fraction;
       w.distance=to;w.x=o.x+to*f.x;w.y=o.y;w.z=o.z+to*f.z;
       waveProps(w,from,to,waveRadius);
+      hazards?.wave(o,f,from,to,waveRadius,!!w.slot);
       // The visible arc runs down toward local +X. Match its angle, keeping
       // the section inside the animated torso even at either tip of the arc.
       wavePlane.set(.69*f.z,1,-.69*f.x).normalize();
@@ -2526,7 +2629,7 @@
         for(const t of targets){
           if(t.cooldown>0||struck.has(t)||!inWave(w,t.p,from,to,waveRadius))continue;
           waveSample.set(t.p.x,t.p.y+1.28,t.p.z);
-          if(wavePath(o,waveSample)===1){struck.add(t);markTarget(t)}
+          if(wavePath(o,waveSample)===1){struck.add(t);markTarget(t,!!w.slot)}
         }
       }finally{tauntBatch--;flushTaunt()}
       if(struck.size!==before)notify();
@@ -2565,6 +2668,7 @@
           window.UTSword.pose(gear.slash,u-.003,previousGrip);
           blade.set(cs*grip.dx+sn*grip.dz,grip.dy,cs*grip.dz-sn*grip.dx);
           edge.set(owner.x+cs*grip.x+sn*grip.z,owner.y+grip.y,owner.z+cs*grip.z-sn*grip.x).addScaledVector(blade,.19);
+          hazards?.slash(edge,blade,1.21,torso,gear.guest);
           const vx=grip.x-previousGrip.x+grip.dx-previousGrip.dx,
             vy=grip.y-previousGrip.y+grip.dy-previousGrip.dy,
             vz=grip.z-previousGrip.z+grip.dz-previousGrip.dz;
@@ -2599,7 +2703,7 @@
             const distance=clamp(point.subVectors(center,edge).dot(blade),0,1.21);
             point.copy(edge).addScaledVector(blade,distance);
             if(point.distanceToSquared(center)<.24&&canSee(torso,center)){
-              struck.add(target);markTarget(target);
+              struck.add(target);markTarget(target,gear.guest);
             }
           }
         }
@@ -2650,7 +2754,7 @@
             surfaceContact((body||aim).capsule,slot.end,dir,slot.contact);
             batch.set(actor,slot);
           }
-        }else if(aim.target)markTarget(aim.target);
+        }else if(aim.target)markTarget(aim.target,guest);
         else if(aim.surface){fx?.impact(aim.end,dir,'surface');if(wrecked<2)wreck(start,dir,wrecked++?'ak':weapon.wall||'shotgun',reach)}
       }
       tauntBatch++;
@@ -2689,7 +2793,7 @@
       }
       for(const t of targets){
         const center=targetCenter.set(t.p.x,t.p.y+1.28,t.p.z),delta=targetDelta.subVectors(center,start),distance=delta.length();
-        if(distance<reach&&delta.dot(ray)>=cos*distance&&canSee(start,center))markTarget(t);
+        if(distance<reach&&delta.dot(ray)>=cos*distance&&canSee(start,center))markTarget(t,guest);
       }
       lying.length=0;
       const up=fanUp.set(0,1,0);if(Math.abs(ray.y)>.96)up.set(1,0,0);
@@ -2698,6 +2802,7 @@
         const dir=spreadRay.copy(ray).addScaledVector(right,x).addScaledVector(up,y).normalize();
         const aim=findAim(start,dir,reach,fanSlots[ends.length]);
         ends.push(aim.end);
+        if(aim.target?.hazard)markTarget(aim.target,guest);
         if(aim.surface&&!aim.npc&&!aim.target){fx?.impact(aim.end,dir,'surface');wreck(start,dir,'shotgun',reach)}
       }
       if(!bulletCam.active)for(const end of ends)fx?.trace(start,end,'shotgun');
@@ -2722,7 +2827,7 @@
         const body=corpseOnRay(start,ray,h.target?h.distance:wall,pierced);
         if(body)hitCorpse(body.e,power,id,surfaceContact(body.capsule,body.end,ray),start,guest);
         end=shotEnd.copy(start).addScaledVector(ray,h.target?h.distance:wall);
-        if(h.target)markTarget(h.target);
+        if(h.target)markTarget(h.target,guest);
         if(h.target||wall<45-.0005)fx?.impact(end,ray,h.target?'target':'surface');
         if(!h.target&&wall<45-.0005)wreck(start,ray,weapon.wall||id,45);
       }
@@ -2732,14 +2837,14 @@
     function firePartner(origin,direction){return shootAs(origin,direction,true)}
     function shootAs(origin,direction,guest){
       if(!(guest?canFirePartner():canFire())||!validPoint(origin)||!validPoint(direction))return false;
-      const gear=guest?mate:host,owner=gear.owner,factor=heroFactor(owner);
+      const gear=guest?mate:host,owner=gear.owner,factor=powerFactor(owner,gear.activeWeapon);
       if(gear.sword)return startSlash(gear,direction);
       const id=gear.activeWeapon,weapon=kit[id],ray=shotRay.copy(direction);
       if(ray.lengthSq()<.0001)return false;
       ray.normalize();
       const freeBlast=overdriving(gear);
       if(id==='launcher'&&!freeBlast)return false;
-      gear.shotWait=freeBlast?.55:weapon.wait;
+      gear.shotWait=freeBlast?.55:weapon.wait/itemFactor(id,'rate');
       if(!weapon.pellets)scatter(ray,(weapon.spread||0)*spreadFactor());
       if(id==='shotgun')gear.specialAmmo--;
       else{
@@ -2774,7 +2879,7 @@
         else{
           if(hit.npc)damage(hit.npc,weapon.power,id,surfaceContact(hit.capsule,end,ray),null,start,factor,guest);
           if(!bulletCam.active)fx?.trace(start,end,id);
-          if(hit.target)markTarget(hit.target);
+          if(hit.target)markTarget(hit.target,guest);
           if(!hit.npc&&(hit.target||hit.surface))fx?.impact(end,ray,hit.target?'target':'surface');
           if(!hit.npc&&!hit.target&&hit.surface)wreck(start,ray,wallClass,45);
         }
@@ -2790,6 +2895,7 @@
         const hit=findAim(pos,b.dir,step,b.end);
         if(hit.npc||hit.target||hit.surface||b.distance<=step+.001){
           const impact=b.impact.copy(hit.end);
+          if(hit.target?.hazard)markTarget(hit.target,b.guest);
           if(hit.surface&&!hit.npc&&!hit.target)impact.addScaledVector(b.dir,-.012);
           b.mesh.visible=false;explosion(impact,b.power,hit,b.dir,b.start,b.factor,b.guest);
         }else{pos.addScaledVector(b.dir,step);b.distance-=step}
@@ -2804,6 +2910,7 @@
       const wdt=bulletTime>0&&!bulletCam.active?dt*.75:dt;
       bodyPieces?.update(wdt);cuts?.update(wdt);
       if(finished){rags?.update(wdt);fx?.update(wdt);return}
+      if(!bulletCam.active)hazards?.update(dt);
       if(stage<quotas.length-1&&kills>=quotas[stage]&&(lift?world.activeStage>stage:world.sectorAt(player)==='B'||coop&&world.sectorAt(partner)==='B')){
         stage++;nextSpawn=Math.min(nextSpawn,.1);notify();
       }
@@ -2872,6 +2979,7 @@
       player.invulnerable=motion.iframe=motion.rolling=motion.sprinting=false;
       if(coop)world.bindCoopPartner?.(null);
       if(coop)partner.invulnerable=mateMotion.iframe=mateMotion.rolling=mateMotion.sprinting=false;
+      hazards?.dispose();
       finished=true;propJob=null;waveFX?.dispose();cuts?.dispose();removeTargets();loot?.dispose();drops?.dispose();fx?.dispose();bodyPieces?.dispose();rags?.dispose();
       for(const e of npcs)e.model.dispose();
       for(const e of corpses)e.model.dispose();corpses.length=0;
@@ -2922,6 +3030,7 @@
     return {prepareStage,skipOpening,_npcs:npcs,_corpses:corpses,_propsList:props,
       update,fire,canFire,aimDistance,pickups:loot?.list||(()=>[]),equip,addEnemies,endTrainingEnemies,toggleTargets,state,
       buy,shopStatus,reload,useAdrenaline,bulletCam,advanceBulletCam,refreshBodies,
+      hazards,hazardFrame:()=>hazards?.state()??[0,[],[],[]],
       get exitMarker(){return !!exitPoint&&marker.visible},
       get liveBoss(){const e=focusedBoss();return e?.model.root.visible?e:null},
       get liveRival(){const e=secondBoss();return e?.model.root.visible?e:null},
@@ -2940,6 +3049,6 @@
       targets:()=>targets.filter(t=>t.cooldown<=0).map(t=>t.p),dispose};
   }
   window.ArcEconomy=economy;
-  window.ArcCombat={create,quota,coopQuota,get variant(){return variantName()},reviveStatus,hasElite,createPickupReplica,levels:menuLevels,catalog,order:ORDER.slice(),names:Object.fromEntries(SHOP_WEAPONS.map(id=>[id,kit[id].name])),
+  window.ArcCombat={create,heroStats,applyHero,upgradedStats,quota,coopQuota,get variant(){return variantName()},reviveStatus,hasElite,createPickupReplica,levels:menuLevels,catalog,order:ORDER.slice(),names:Object.fromEntries(SHOP_WEAPONS.map(id=>[id,kit[id].name])),
     menuStore:{status:()=>storeStatus(),buy:id=>purchase(id)}};
 })();

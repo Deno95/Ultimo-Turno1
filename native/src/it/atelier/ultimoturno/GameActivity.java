@@ -63,7 +63,7 @@ public final class GameActivity extends Activity {
         settings.setAllowFileAccess(false);
         final boolean coop = "it.atelier.ultimoturno.coop".equals(getPackageName())
                 || "it.atelier.ultimoturno.online".equals(getPackageName())
-                || "it.atelier.ultimoturno.online.beta".equals(getPackageName());
+                || "it.atelier.ultimoturno.online.beta21".equals(getPackageName());
         final String relay = coop ? configuredRelay() : "";
         settings.setBlockNetworkLoads(relay.isEmpty());
         final Map<String, String> pageHeaders = new HashMap<>();

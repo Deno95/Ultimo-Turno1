@@ -15,7 +15,6 @@ from pathlib import Path
 import shutil
 import struct
 import threading
-import time
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
@@ -78,6 +77,7 @@ def legacy_profile(completed=False):
     if completed:
         data["ultimo-turno.progress.1"] = {"unlocked": 13, "completed": True, "best": {"13": 1500}}
         data["turno.guide"] = True
+        data["turno.lek"] = 10000000
     return """
     if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
         const fixture = %s;
@@ -152,10 +152,15 @@ def run_context(browser, origin, completed=False):
     ctx.route_web_socket("**/*", lambda ws: ws.close())
     ctx.add_init_script(legacy_profile(completed))
     ctx.add_init_script(LAN_BRIDGE)
+    ctx.add_init_script("""new MutationObserver(list=>{
+      if(list.some(x=>x.attributeName==='data-story'))window.seenPrologue=true
+    }).observe(document,{subtree:true,attributes:true,attributeFilter:['data-story']});""")
 
     def visit():
         page = ctx.new_page()
         page.on("pageerror", lambda exc: errors.append(str(exc).splitlines()[0][:220]))
+        page.on("console", lambda m: errors.append(m.text[:220]) if
+                m.type == "error" and "Shader Error" in m.text else None)
         page.on("crash", lambda _: errors.append("Chiusura imprevista della scheda"))
         page.on("response", lambda r: errors.append(f"HTTP {r.status} su {urlsplit(r.url).path}")
                 if r.status >= 400 else None)
@@ -210,19 +215,59 @@ def tap(page, selector):
     page.locator(selector).tap()
 
 
+def prologue(page, world, name):
+    page.locator(f'body[data-story="{world}"] #storySkip').wait_for()
+    page.wait_for_function("() => ArcGame.getSnapshot().storyTime >= 2.0")
+    page.screenshot(path=str(OUTPUT / (name+".png")))
+    tap(page, "#storySkip")
+    page.locator("#storyScreen").wait_for(state="hidden")
+
+
+def character_and_store(page):
+    tap(page, "#homeHeroes")
+    tap(page, '#heroChoices [data-hero="custom"]')
+    page.wait_for_timeout(450)
+    capture(page, "07-sagoma", "heroOffer")
+    tap(page, "#openCreator")
+    tap(page, '[data-page="2"]')
+    tap(page, '[data-field="shirt"] [data-value="3"]')
+    tap(page, '[data-field="jacket"] [data-value="1"]')
+    page.wait_for_timeout(500)
+    capture(page, "08-editor", "customHero")
+    tap(page, "#customReview")
+    require(page.evaluate("() => ArcEconomy.points") == 10000000, "Spesa prima della conferma")
+    tap(page, "#customConfirm")
+    page.locator('#heroChoices [data-hero="custom"]').wait_for()
+    require(page.evaluate("() => ArcEconomy.points === 5000000 && ArcEconomy.customHero.shirt === 3"
+                          " && ArcGame.getSnapshot().hero==='custom'"), "Creazione personaggio")
+    before = page.locator("#heroTurn").get_attribute("aria-valuenow")
+    tap(page, "#heroRotateRight")
+    require(before != page.locator("#heroTurn").get_attribute("aria-valuenow"), "Rotazione")
+    tap(page, "#heroReverse")
+    page.wait_for_timeout(500)
+    capture(page, "09-aquila", "heroes")
+    tap(page, "#backBtn")
+    tap(page, "#homeStore")
+    tap(page, '[data-store-tab="POTENZIAMENTI"]')
+    tap(page, '[data-gear="damage"]')
+    require(page.evaluate("() => ArcEconomy.points===4700000"), "Addebito del potenziamento")
+    capture(page, "10-armeria", "store")
+    tap(page, "#storeDone")
+    page.reload(wait_until="domcontentloaded")
+    page.locator("#interface:not([inert]) #homeContinue").wait_for()
+    require(page.evaluate("() => ArcEconomy.customHero?.jacket===1 && ArcEconomy.points===4700000 "
+                          "&& ArcGame.getSnapshot().hero==='custom'"), "Salvataggio al riavvio")
+
+
 def first_play(browser, origin):
     with run_context(browser, origin) as visit:
         page = visit()
         capture(page, "01-menu", "home")
         tap(page, "#homeContinue")
+        prologue(page, "house", "02-salotto")
         game_ready(page, "arcade", "house", 1)
-        require(page.evaluate("() => ArcGame.getSnapshot().room") == "Soggiorno",
-                "La prima tappa non parte dal salotto")
-        # Capture the TV broadcast, after the hero's first exclamation.
-        page.wait_for_function("""() => document.querySelector('#liveCaption')?.textContent.startsWith('TV 7')""")
-        capture(page, "02-salotto")
-        tap(page, "#liveSkip")
-        page.locator("#liveCaption").wait_for(state="detached")
+        require(page.evaluate("() => ArcGame.getSnapshot().player.maxHp === 100"), "Vita Edo")
+        capture(page, "02-villa")
         tap(page, "#pauseBtn")
         tap(page, "#resumeBtn")
         game_ready(page, "arcade", "house", 1)
@@ -237,7 +282,7 @@ def first_play(browser, origin):
         game_ready(page, "training", "house", 1)
         require(page.evaluate("""() => {
             const s=ArcGame.getSnapshot();
-            return s.trial && s.hero === 'skanderbeg' && s.combat.sword;
+            return s.trial && s.hero === 'skanderbeg' && s.combat.sword && s.player.maxHp===200;
         }"""), "Sessione di prova assente")
         capture(page, "03-prova-skanderbeg")
         tap(page, "#pauseBtn")
@@ -254,6 +299,17 @@ def later_levels(browser, origin):
         page = visit()
         require(page.evaluate("() => ArcGame.getSnapshot().unlocked") == 13,
                 "Migrazione della campagna precedente fallita")
+        character_and_store(page)
+        for level, world in [(4,"ship"), (7,"office"), (10,"parliament")]:
+            tap(page, "#homeArcade")
+            tap(page, f'[data-world="{world}"]')
+            tap(page, f'[data-level="{level}"]')
+            tap(page, "#startBtn")
+            prologue(page, world, f"11-prologo-{level:02d}")
+            game_ready(page, "arcade", world, level)
+            tap(page, "#pauseBtn")
+            tap(page, "#leaveBtn")
+            page.locator("#homeArcade").wait_for()
         tap(page, "#homeArcade")
         tap(page, '[data-world="ship"]')
         tap(page, '[data-level="5"]')
@@ -292,18 +348,8 @@ def paired_play(browser, origin):
             game_ready(page, "coop", "house", 1)
             page.locator("#mateMeter").wait_for()
         capture(host, "06-in-due")
-        # The two characters start close enough to trigger a real rescue. Its
-        # occurrence depends on the encounter. Never alter HP or the simulation.
-        deadline = time.monotonic()+145
-        while time.monotonic()<deadline:
-            for page in [host, guest]:
-                if page.locator("#reviveMeter").is_visible():
-                    capture(page, "07-soccorso")
-                    return
-            if host.locator("body").get_attribute("data-screen") != "play":
-                break
-            host.wait_for_timeout(120)
-        print("Il soccorso non è intervenuto nella finestra osservata. Cattura facoltativa omessa.")
+        for page in [host, guest]:
+            require(not page.evaluate("() => !!window.seenPrologue"), "Prologo in co-op")
 
 
 def feature_banner(browser, origin):

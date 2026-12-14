@@ -58,20 +58,22 @@
  const labels={low:'Bassa',medium:'Media',high:'Alta'};
  const preference=rawSettings.quality;
  const config={sensitivity:limit(Number(rawSettings.sensitivity)||1,.45,1.9),leftHanded:!!rawSettings.leftHanded,
+  shipMotion:rawSettings.shipMotion!==false,
   quality:preference==='low'||preference==='medium'||preference==='high'&&rawSettings.qualityVersion===2?preference:'auto'};
  let autoQuality='';
  function saveSettings(){write('settings',{...config,qualityVersion:2})}
  let cb={},screen='boot',setupMode='arcade',world='house',level=1,maxLevel=1,settingsFrom='home',noticeTimer=0;
  let game={mode:'training',level:1,room:'',hp:100,weapon:'pistol',weapons:['pistol'],ammo:Infinity};
- let shownHp=100,seenPickup=0,pickupTimer=0,weaponSignature='';
+ let shownHp=null,shownMaxHp=null,seenPickup=0,pickupTimer=0,weaponSignature='';
  let heroRoster=[
   {id:'edo',name:'Edo Ramo',world:1,unlocked:true,active:true,lockText:'Sbloccato'},
   {id:'salo',name:'Salo Beriso',world:2,unlocked:false,active:false,lockText:'Sblocca al Mondo 2'},
-  {id:'aaron',name:'Aaron Velai',world:3,unlocked:false,active:false,lockText:'Sblocca al Mondo 3'}
+  {id:'aaron',name:'Aron Velaj',world:3,unlocked:false,active:false,lockText:'Sblocca al Mondo 3'}
  ];
  const selectedHero=()=>heroRoster.find(h=>h.active);
  const swordSelected=()=>!!selectedHero()?.sword;
  const swordReady=()=>game.weapon==='sword';
+ const statsFor=hero=>window.ArcCombat?.heroStats?.(hero?.id)||{maxHp:hero?.maxHp||100,bonus:hero?.bonus||0};
  const strikeCount=window.UTSword?.count??4,waveRange=(window.UTSword?.waveRange??15)+' m';
  const waveTip='Al quarto colpo, un fendente diagonale lancia un’onda d’urto fino a '+waveRange+'.';
  let buyFrom='heroes';
@@ -79,7 +81,8 @@
  const rollTouch={id:null};
  const joyState={id:null,x:0,y:0}, drag={id:null,x:0,y:0}, fireTouch={id:null,x:0,y:0};
  let fireKey=false,armed=false,persistControls=false,bulletCam=false;
- let storeFrom='pause',storeTab='ARMI',bannerTimer=0;const bannerQueue=[];
+ let storeFrom='pause',storeTab='ARMI',upgradeItem='pistol',lastUpgrade=null;
+ let bannerTimer=0;const bannerQueue=[];
  function icon(name){
   const i=document.createElement('i');i.dataset.icon=name;i.setAttribute('aria-hidden','true');
   makeIcon(i);return i
@@ -208,16 +211,15 @@
   // The HUD itself is hidden during pause. Preserve the scene across its submenus.
   if(bulletCam&&s!=='play'&&s!=='pause'&&s!=='store'&&s!=='settings'&&s!=='privacy'&&s!=='touchLayout')setBulletCam(false);
   if(s==='play'&&['home','setup','result','loading','heroOffer','heroes'].includes(screen)){
-   shownHp=100;seenPickup=0;
+   shownHp=shownMaxHp=null;seenPickup=0;
    game.revive=game.mateRevive=0;game.down=game.mateDown=false;
    game.bossHp=game.rivalHp=0;$('bossMeter').hidden=$('rivalMeter').hidden=true;
    $('duelGold').hidden=$('duelSilver').hidden=true;
    const initial=game.trial||swordSelected()?'sword':'pistol';
-   Object.assign(game,{hp:100,maxHp:100,stamina:6,sprinting:false,rollCooldown:0,kills:0,overdrive:0,lastPickup:null,pickupFood:null,pickupSerial:0,specialAmmo:0,akUnlocked:false,akKills:0,
+   const {maxHp}=statsFor(game.trial?{id:'skanderbeg'}:selectedHero());
+   Object.assign(game,{hp:maxHp,maxHp,stamina:6,sprinting:false,rollCooldown:0,kills:0,overdrive:0,lastPickup:null,pickupFood:null,pickupSerial:0,specialAmmo:0,akUnlocked:false,akKills:0,
     crossing:false,exitRequired:false,waitingMate:false,sectorHalf:null,trialSeconds:game.trial?45:null,
     weapons:[initial],weapon:initial,flaming:false,overdriveIn:60,slash:strikeCount-1,slashProgress:-1});
-   const meter=$('healthMeter');meter.removeAttribute('data-condition');meter.setAttribute('aria-valuenow','100');
-   $('hpBar').style.transform='scaleX(1)';$('hpTrail').style.transform='scaleX(1)';
   }
   if(s!=='play'){
    showRevive(0);
@@ -550,10 +552,11 @@
    $('rescueArrow').style.transform='rotate('+Math.round(game.aidBearing*180/Math.PI)+'deg)';
   }
   if(!coop){showRevive(0);return}
-  const hp=limit(Math.ceil(Number(game.mateHp)||0),0,100);
+  const maxHp=game.mateMaxHp||100;
+  const hp=limit(Number(game.mateHp)||0,0,maxHp);
   const progress=limit(Number(down?game.revive:game.mateRevive)||0,0,1);
   showRevive(!down&&game.mateDown?progress:0);
-  const value=help?Math.round(progress*100):hp;
+  const value=help?Math.round(progress*100)+'%':Math.ceil(hp)+'/'+maxHp;
   const title=down?'Sei a terra':game.mateDown?'Aiutalo':game.mateName||'Compagno';
   const detail=down?(progress?'Ti rianima':'Attendi aiuto'):game.mateDown?(progress?'Resta vicino':'Avvicinati'):
    game.mateFloor?'Piano '+game.mateFloor:'Vita';
@@ -563,8 +566,8 @@
    hud.dataset.down=down?'1':'0';hud.classList.toggle('down',down)
   }
   meter.classList.toggle('aid',!!help);
-  textIf('mateName',title);textIf('mateInfo',detail+' · '+value+'%');
-  $('mateBar').style.transform='scaleX('+value/100+')'
+  textIf('mateName',title);textIf('mateInfo',detail+' · '+value);
+  $('mateBar').style.transform='scaleX('+(help?progress:hp/maxHp)+')'
  }
  function campaignWorld(n){return maps[firstLevel.filter(start=>start<=n).length-1]}
  function campaignLabel(){
@@ -697,6 +700,11 @@
    b.append(text,icon('check'));selected(b,config.quality===key);choices.append(b)
   }
   window.UTAccess?.controls(body(),{el,button,selected,section});
+  const motion=el('label','checkRow'),motionCheck=el('input');
+  motionCheck.id='shipMotion';motionCheck.type='checkbox';motionCheck.checked=config.shipMotion;
+  motionCheck.onchange=()=>{config.shipMotion=motionCheck.checked;saveSettings();syncSettings()};
+  motion.append(el('span','','Rollio lieve sulla nave'),motionCheck);
+  body().append(motion);
   const aim=section('Sensibilità della visuale'),ln=el('div','range-line'),slide=el('input'),out=el('output');
   slide.id='sensitivity';slide.setAttribute('aria-label','Sensibilità della visuale');slide.type='range';slide.min='.45';slide.max='1.9';slide.step='.05';slide.value=String(config.sensitivity);
   const pct=()=>Math.round(config.sensitivity*100)+'%';out.textContent=pct();
@@ -736,10 +744,10 @@
  function privacyPanel(){
   panel('privacy','Informativa sulla privacy');
   const sections=[
-   ["Titolare e contatti", "Ultimo Turno Online 2.0.0 · 14 dicembre 2026. Il titolare del trattamento è Denis Collaku. Per assistenza, privacy e richieste sui dati puoi scrivere a collaku.denis95@gmail.com."],
+   ["Contatti per il test", "Ultimo Turno 2.1.0 Beta · 14 dicembre 2026. Per assistenza e richieste sulla privacy, contatta chi ti ha fornito la beta attraverso lo stesso canale usato per il test. Mantieni privati i dati personali e i codici di salvataggio."],
    ["Cosa resta sul telefono", "Puoi giocare da solo senza account e senza connessione. Progressi, personaggi, Lek virtuali e preferenze restano sul dispositivo fino a quando cancelli i dati dell’app dalle impostazioni di Android o la disinstalli. Questa operazione elimina anche i progressi. Non offriamo il recupero dei salvataggi da un server."],
    ["Trasferimento facoltativo", "Puoi esportare una copia dei progressi e delle preferenze dalle impostazioni. Il gioco la prepara sul telefono. Se decidi di incollarla o condividerla altrove, conserva la copia in un luogo privato. La disinstallazione non elimina le copie che hai salvato fuori dall’app."],
-   ["Partita a due", "Se scegli la co-op, i due dispositivi si scambiano i dati necessari per giocare insieme. Questi includono identificativi temporanei della stanza, personaggio, livello, comandi, posizione nel mondo virtuale, salute, punteggi, soccorsi ed eventi della partita. L’altro giocatore vede lo stato della partita. Il riepilogo viene composto localmente. Comunica il codice solo alla persona con cui vuoi giocare."],
+   ["Partita a due", "Se scegli la co-op, i due dispositivi si scambiano i dati necessari per giocare insieme. Questi includono identificativi temporanei della stanza, personaggio e scelte estetiche, livello, comandi, posizione nel mondo virtuale, salute, punteggi, soccorsi ed eventi della partita. L’altro giocatore vede lo stato della partita. Il riepilogo viene composto localmente. Comunica il codice solo alla persona con cui vuoi giocare."],
    ["Rientro in partita", "Sui server che supportano il rientro, il servizio riserva il posto per 30 secondi dopo una breve interruzione. Usa un identificativo temporaneo di ripresa e inoltra lo stato della partita per sincronizzare i telefoni."],
    ["Wi-Fi locale", "I telefoni comunicano direttamente usando indirizzi IP locali e un codice di accesso. I messaggi di gioco nella rete locale non sono cifrati. Usa una rete fidata. La partita locale non passa dal server Internet del gioco."],
    ["Co-op Internet", "Il servizio ospitato da Render inoltra i messaggi tra i due telefoni. La connessione fra ciascun telefono e il server è cifrata con TLS (WSS). La cifratura termina sul server. L’infrastruttura tratta indirizzi IP e informazioni tecniche sulla connessione per collegare i giocatori, limitare abusi e mantenere il servizio operativo."],
@@ -747,7 +755,7 @@
    ["Fornitori e conservazione", "Render può conservare registri tecnici per gestione e sicurezza. Per i registri di servizio consultabili nella sua dashboard, Render indica da 7 a 30 giorni secondo il piano. I fornitori di hosting e posta possono trattare dati fuori dallo Spazio economico europeo. Per i trasferimenti si applicano, secondo il caso, decisioni di adeguatezza o garanzie come le clausole contrattuali standard. Puoi chiedere dettagli al titolare. Informazioni su Render su https://render.com/privacy e https://render.com/dpa."],
    ["Assistenza e finalità", "Se ci contatti tramite Gmail, usiamo il tuo indirizzo e il messaggio per risponderti, per il tempo necessario a gestire la richiesta e a tutelare eventuali diritti o adempiere agli obblighi di legge. In base al GDPR, la fornitura delle funzioni richieste e dell’assistenza si fonda sull’esecuzione del servizio. La sicurezza e la prevenzione degli abusi si fondano sul legittimo interesse del titolare."],
    ["Pubblico e riservatezza", "Il gioco è destinato a un pubblico adulto. Non offre chat, annunci pubblicitari o strumenti di tracciamento per marketing. Non richiede rubrica, posizione geografica, fotocamera o microfono. Non vendiamo dati personali. Se ritieni che un minore ci abbia fornito dati, contattaci."],
-   ["I tuoi diritti", "Puoi scrivere a collaku.denis95@gmail.com per chiedere accesso, rettifica, cancellazione, limitazione, portabilità o per opporti al trattamento, nei casi previsti. Puoi presentare reclamo al Garante per la protezione dei dati personali o all’autorità competente. Le modifiche all’informativa sono indicate dalla data di aggiornamento."]
+   ["I tuoi diritti", "Puoi chiedere accesso, rettifica, cancellazione, limitazione, portabilità o per opporti al trattamento, nei casi previsti. Puoi presentare reclamo al Garante per la protezione dei dati personali o all’autorità competente. Le modifiche all’informativa sono indicate dalla data di aggiornamento."]
   ];
   for(const [title,copy] of sections)section(title).append(el('p','hint',copy));
   footer('Indietro',back,'privacyDone')
@@ -784,12 +792,37 @@
  }
  function showGame(){setScreen('play');closeArms();updateHUD(game)}
  function closeOffer(){if(buyFrom==='pause')openPause();else heroPanel()}
+ function openCreator(){
+  if(screen!=='heroOffer'||window.ArcEconomy.ownsHero('custom'))return;
+  panel('customHero','Crea personaggio');
+  window.UTCustom.open({
+   body:body(),foot:foot(),cancel:heroPanel,done:heroPanel,
+   purchase:design=>cb.createHero(design)
+  });
+ }
+ function heroBill(balance,price){
+  const bill=el('div','heroBill');
+  const rows=[['Saldo',balance],['Costo',price],[balance>=price?'Saldo residuo':'Ti mancano',Math.abs(balance-price)]];
+  for(const [label,value] of rows)bill.append(el('span','',label),el('strong','',fmt(value)));
+  bill.classList.toggle('short',balance<price);
+  return bill;
+ }
  function heroOffer(h){
   if(screen!=='heroes'&&!(screen==='pause'&&game.mode!=='coop'))return;
   buyFrom=screen;
   panel('heroOffer',h.name);
   if(buyFrom==='heroes')window.UTHeroPreview?.show(h);
   const balance=Number(window.ArcEconomy?.points)||0,can=balance>=h.price;
+  if(h.id==='custom'){
+   const intro=el('div','swordOffer customOffer');
+   intro.append(icon('figure'),el('strong','','Il tuo personaggio'),el('span','','100 HP · Velocità e danni base'));
+   body().append(intro,el('p','sceneNote','Scegli viso, corporatura e abbigliamento. I Lek vengono scalati alla conferma finale. Potrai creare un solo personaggio e il suo aspetto resterà definitivo.'),heroBill(balance,h.price));
+   const edit=footer('Personalizza',openCreator,'openCreator');
+   edit.disabled=!can;
+   edit.append(icon('arrow'));
+   foot().prepend(button('Indietro','soft',back,'cancelHero'));
+   return
+  }
   const intro=el('div','swordOffer');
   intro.append(icon('helm'),el('strong','','Solo spada'),el('span','','Sblocco permanente in questo salvataggio'));
   if(buyFrom==='heroes'){
@@ -801,12 +834,7 @@
    body().append(withIcon(trial,'play'));
   }
   const detail=el('p','sceneNote','Un colpo elimina zombie comuni ed Élite. '+waveTip+' Contro i boss infligge 366 danni. La lama si infiamma per 15 s ogni minuto.');
-  const bill=el('div','heroBill');
-  for(const [label,value] of [['Saldo',balance],['Costo',h.price],[can?'Saldo residuo':'Ti mancano',Math.abs(balance-h.price)]]){
-   bill.append(el('span','',label),el('strong','',fmt(value)));
-  }
-  bill.classList.toggle('short',!can);
-  body().append(intro,detail,bill);
+  body().append(intro,detail,heroBill(balance,h.price));
   const confirm=footer('Sblocca · '+fmt(h.price),()=>{
    if(screen!=='heroOffer'||confirm.disabled||h.unlocked)return;
    confirm.disabled=true;
@@ -824,7 +852,9 @@
   const grid=el('div','heroGrid');
   for(const h of heroRoster){
    const purchasable=!h.unlocked&&h.price>0;
-   const stateText=h.unlocked?'Sbloccato':purchasable?fmt(h.price):(h.lockText||'Sblocca al Mondo '+h.world);
+   const custom=h.id==='custom';
+   const needsMenu=custom&&!h.unlocked&&container.id==='pauseHeroes';
+   const stateText=needsMenu?'Crea dal menu':h.unlocked?'Sbloccato':purchasable?fmt(h.price):(h.lockText||'Sblocca al Mondo '+h.world);
    const b=button('','heroCard',()=>{
     if(screen==='pause'&&bulletCam&&!!h.sword!==swordSelected()){notice('Riprova al termine della scena.');return}
     if(purchasable){heroOffer(h);return}
@@ -837,16 +867,19 @@
     else if(preview)preview.show(selectedHero())
    });
    b.dataset.hero=h.id;
+   if(needsMenu)b.disabled=true;
+   if(custom)b.classList.add('personal');
    if(h.sword)b.classList.add('legend');
    if(purchasable)b.classList.add('forSale');
    else if(!h.unlocked){b.disabled=!preview;b.classList.add('locked')}
    if(!purchasable)selected(b,!!h.unlocked&&!!h.active);
    const head=el('div','heroHead');
-   head.append(icon(h.active?'check':h.sword?'helm':h.unlocked?'figure':'lock'),el('strong','',h.name));
-   const stats=h.sword?'Solo spada':h.bonus?'+'+Math.round(h.bonus*100)+'% velocità e danni':'Velocità e danni base';
+   head.append(icon(h.active?'check':h.sword?'helm':h.unlocked?'figure':custom?'plus':'lock'),el('strong','',h.name));
+   const {maxHp,bonus}=statsFor(h);
+   const stats=maxHp+' HP · '+(h.sword?'Solo spada':bonus?'+'+Math.round(bonus*100)+'% vita, danni e velocità':'Danni e velocità base');
    const details=el('span','heroDetails');
    details.append(el('span','heroStats',stats),el('span','heroStatus',h.active?'In uso':stateText));
-   if(purchasable)details.append(icon('arrow'));
+   if(purchasable&&!needsMenu)details.append(icon('arrow'));
    b.append(head,details);
    const action=preview&&!h.unlocked?'Anteprima ':purchasable?'Acquista ':'';
    b.setAttribute('aria-label',action+h.name+', '+stats+', '+stateText+(h.active?' (attivo)':''));
@@ -859,7 +892,6 @@
   const roster=el('div');roster.id='heroChoices';body().append(roster);
   renderHeroGrid(roster);
   window.UTHeroPreview?.show(selectedHero());
-  footer('Indietro',back,'heroesDone').prepend(icon('back'))
  }
  function renderHeroes(){
   $('heroName').textContent=selectedHero()?.name||'';
@@ -947,10 +979,38 @@
   const head=el('div','shopHead');head.append(icon('coin'),el('strong','',fmt(eco?.points)));
   if(storeFrom!=='home'&&game.armor>0)head.append(el('span','shopNote','Armatura '+Math.round(game.armor)));
   body().append(head);
-  const tabs=el('div','tabs');
-  for(const t of ['ARMI','ACCESSORI']){const b=button(t,'tabBtn',()=>{storeTab=t;storePanel(storeFrom)});b.dataset.storeTab=t;selected(b,t===storeTab);tabs.append(b)}
+  const tabs=el('div','tabs storeTabs');
+  for(const t of ['ARMI','ACCESSORI','POTENZIAMENTI']){
+   const b=button(t,'tabBtn',()=>{
+    if(t===storeTab)return;
+    storeTab=t;
+    if(t==='POTENZIAMENTI'&&storeFrom!=='home')upgradeItem=game.weapon;
+    storePanel(storeFrom);
+   });
+   b.dataset.storeTab=t;selected(b,t===storeTab);tabs.append(b);
+  }
   body().append(tabs);
-  const active=storeFrom==='home'?'pistol':game.weapon,baseline=cat.stats?.[active];
+  footer(storeFrom==='hud'?'Riprendi':'Indietro',back,'storeDone').append(icon(storeFrom==='hud'?'play':'back'));
+  if(storeTab==='POTENZIAMENTI'){
+   const upgrades=window.UTCampaign.upgradeList({
+    parent:body(),el,button,fmt,names:gunNames,selected:upgradeItem,
+    onSelect(id){upgradeItem=id;storePanel(storeFrom)},
+    onBuy(id,stat){
+     // Rebuilding the list creates a new button under the same fingertip.
+     // Reject the second tap of a double press before charging the next rank.
+     const now=performance.now();
+     if(lastUpgrade?.item===id&&lastUpgrade.stat===stat.id&&now-lastUpgrade.time<350){storePanel();return}
+     const result=eco.upgrade(id,stat.id,stat.level);
+     if(result.ok)lastUpgrade={item:id,stat:stat.id,time:now};
+     storePanel();
+     notice(result.msg||(result.ok?'Potenziamento acquistato':'Acquisto non riuscito'));
+    }
+   });
+   upgrades.scrollTop=priorScroll;
+   return
+  }
+  const active=storeFrom==='home'?'pistol':game.weapon;
+  const baseline=window.ArcCombat.upgradedStats(active)||cat.stats?.[active];
   if(storeTab==='ARMI'&&baseline)body().append(window.UTCampaign.reference(el,gunNames[active],baseline,storeFrom==='home'));
   const list=el('div','shopList');body().append(list);
   const labels={owned:'Posseduto',active:'Attivo',max:'Massimo',match:'In partita'};
@@ -974,7 +1034,7 @@
   };
   if(storeTab==='ARMI'){
    for(const w of cat.weapons){
-    const x=w.stats,desc='Riserva '+x.reserve+(x.pen>1?' · Perforazione '+x.pen:'');
+    const x=window.ArcCombat.upgradedStats(w.id)||w.stats,desc='Riserva '+x.reserve+(x.pen>1?' · Perforazione '+x.pen:'');
     row(w.id,w.name,desc,w.price,status[w.id],x)
    }
   }else{
@@ -983,7 +1043,6 @@
     row(a.id,a.name+(a.id==='adrenaline'?' ('+(st?.count??eco?.adrenaline??0)+'/'+a.max+')':''),a.text,a.price,st)
    }
   }
-  footer(storeFrom==='hud'?'Riprendi':'Indietro',back,'storeDone').append(icon(storeFrom==='hud'?'play':'back'))
   list.scrollTop=priorScroll
  }
  function resume(){if(game.mode!=='coop')showGame();cb.resume?.()}
@@ -1017,7 +1076,7 @@
   const next=heroRoster.find(h=>!h.unlocked&&!h.price);
   if(next)body().append(el('p','sceneNote','Prossimo eroe · '+next.name+' al livello '+firstLevel[next.world-1]));
   else{
-   const legend=heroRoster.find(h=>!h.unlocked&&h.price);
+   const legend=heroRoster.filter(h=>!h.unlocked&&h.price).sort((a,b)=>a.price-b.price)[0];
    if(legend){
     const gap=legend.price-window.ArcEconomy.points;
     body().append(el('p','sceneNote',gap>0?'Per '+legend.name+' mancano '+fmt(gap)+'.':legend.name+' è disponibile in Personaggio.'));
@@ -1092,6 +1151,7 @@
  }
  function back(){
   if(!$('reconnect').hidden){leaveCoop();return true}
+  if(screen==='customHero'){window.UTCustom.back();return true}
   if(document.body.dataset.story){cb.skipStory?.();return true}
   if(screen==='confirmExit'){openPause();return true}
   if(screen==='heroOffer'){closeOffer();return true}
@@ -1226,13 +1286,18 @@
    bossMeter.classList.toggle('changing',changing);
    bossMeter.classList.toggle('charging',game.bossCharging);
   }
-  const hp=limit(Math.round(100*(Number(game.hp)||0)/(game.maxHp||100)),0,100);
-  if(hp!==shownHp){
-   if(hp<shownHp)feedback('hurt');
-   const meter=$('healthMeter');meter.setAttribute('aria-valuenow',String(hp));
-   meter.dataset.condition=hp<=30?'critico':hp<=60?'basso':'buono';
-   const scale='scaleX('+hp/100+')';
-   $('hpBar').style.transform=scale;$('hpTrail').style.transform=scale;shownHp=hp
+  const maxHp=game.maxHp||100;
+  const hp=limit(Number(game.hp)||0,0,maxHp);
+  if(hp!==shownHp||maxHp!==shownMaxHp){
+   if(maxHp===shownMaxHp&&hp<shownHp)feedback('hurt');
+   const meter=$('healthMeter'),fraction=hp/maxHp;
+   meter.setAttribute('aria-valuemax',String(maxHp));
+   meter.setAttribute('aria-valuenow',String(Math.ceil(hp)));
+   textIf('hpValue',Math.ceil(hp)+'/'+maxHp);
+   meter.dataset.condition=fraction<=.3?'critico':fraction<=.6?'basso':'buono';
+   const scale='scaleX('+fraction+')';
+   $('hpBar').style.transform=scale;$('hpTrail').style.transform=scale;
+   shownHp=hp;shownMaxHp=maxHp;
   }
   const serial=Number(game.pickupSerial)||0;
   if(serial!==seenPickup){if(serial>seenPickup)feedback('pickup',game);seenPickup=serial}
@@ -1442,5 +1507,5 @@
   if(screen==='setup'&&setupMode==='arcade')setupPanel()
  }
  window.ArcUI={init,setAutoQuality,openCoop,coopStatus,setCoopProgress,setProgress,setHeroes,input,resetInput:clearInput,setBulletCam,updateHUD,feedback,lens,finish,openPause,confirmPause,openMenu,fadeBoot,revealMenu,showInterlude,showLoading,showGame,back,notice,banner,openStore,
-  get settings(){return copy(config)},get screen(){return screen}}
+  shipMotion(){return config.shipMotion},get settings(){return copy(config)},get screen(){return screen}}
 })();

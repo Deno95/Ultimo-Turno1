@@ -19,7 +19,9 @@
   const copy = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
   const nonnegative = value => Number.isSafeInteger(value) && value >= 0;
   const levelNumber = value => Number.isInteger(value) && value >= 1 && value <= LAST;
-  const heroIds = ['edo', 'salo', 'aaron', 'skanderbeg'];
+  const heroIds = ['edo', 'salo', 'aaron', 'skanderbeg', 'custom'];
+  const gearKeys = Object.freeze(['damage','rate','reload']);
+  const gearLimit = 3;
   const strings = data => Array.isArray(data) ? [...new Set(data.filter(x => typeof x === 'string'))] : [];
   const saveError = 'Salvataggio non riuscito. Verifica lo spazio disponibile e riprova.';
   let warning = '', timeout, toast;
@@ -57,6 +59,26 @@
       cleared:[...cleared].sort((a,b) => a-b)};
   }
 
+  function normalizeGear(gear,owned) {
+    // Older v2 profiles have no per-item progression. Only purchased items
+    // and the starter can hold levels. A corrupt transfer must not cost Lek.
+    const result = {};
+    if (gear === undefined) return result;
+    if (!object(gear)) throw Error('Potenziamenti non validi.');
+    for (const [id,levels] of Object.entries(gear)) {
+      if (!/^[a-z][a-z0-9]{0,20}$/.test(id) || (id !== 'pistol' && !owned.includes(id)) ||
+          !object(levels)) throw Error('Articolo non valido.');
+      const clean = {};
+      for (const [key,level] of Object.entries(levels)) {
+        if (!gearKeys.includes(key) || !nonnegative(level) || level > gearLimit)
+          throw Error('Livello di potenziamento non valido.');
+        if (level) clean[key] = level;
+      }
+      if (Object.keys(clean).length) result[id] = clean;
+    }
+    return result;
+  }
+
   function normalize(raw) {
     const fields = {
       [SOLO]:progress(raw[SOLO], true),
@@ -67,8 +89,13 @@
     if (!object(ledger) || !nonnegative(ledger.points) || !Array.isArray(ledger.owned) ||
         !Array.isArray(ledger.upgrades) || !nonnegative(ledger.adrenaline) || ledger.adrenaline > 2 ||
         typeof ledger.skanderbeg !== 'boolean') throw Error('Saldo o inventario non valido.');
+    if (ledger.customHero != null && !host.UTCustom?.valid(ledger.customHero))
+      throw Error('Aspetto del personaggio non valido.');
+    const owned = strings(ledger.owned);
     fields[LEDGER] = {
-      points:ledger.points, owned:strings(ledger.owned), upgrades:strings(ledger.upgrades),
+      points:ledger.points, owned, upgrades:strings(ledger.upgrades),
+      customHero:ledger.customHero ? {...ledger.customHero} : null,
+      gear:normalizeGear(ledger.gear,owned),
       adrenaline:ledger.adrenaline, skanderbeg:ledger.skanderbeg
     };
     const heroes = new Set(['edo']);
@@ -76,6 +103,7 @@
     if (level >= 4 || raw[HEROES]?.includes?.('salo')) heroes.add('salo');
     if (level >= 7 || raw[HEROES]?.includes?.('aaron')) heroes.add('aaron');
     if (ledger.skanderbeg) heroes.add('skanderbeg');
+    if (ledger.customHero) heroes.add('custom');
     fields[HEROES] = [...heroes];
     fields[HERO] = heroes.has(raw[HERO]) ? raw[HERO] : 'edo';
     for (const key of SETTINGS) {
@@ -199,6 +227,11 @@
   }
   function write(key, value) {
     if (!KEYS.includes(key)) return false;
+    if (key === LEDGER && current.fields[LEDGER].customHero) {
+      const design = current.fields[LEDGER].customHero;
+      if (!host.UTCustom?.valid(value?.customHero) ||
+          Object.keys(design).some(k => design[k] !== value.customHero[k])) return false;
+    }
     return commit({...current.fields, [key]:value});
   }
   function complete(level, score, pair = false) {
@@ -315,5 +348,5 @@
     if (warning) status.textContent = warning;
   }
 
-  host.UTProfile = Object.freeze({read,write,complete,controls});
+  host.UTProfile = Object.freeze({read,write,complete,controls,gearKeys,gearLimit});
 })(window);

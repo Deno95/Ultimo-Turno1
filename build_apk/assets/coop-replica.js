@@ -3,7 +3,7 @@
  * snapshot includes all bodies, including 13 joints for each fallen actor. */
 (function(host){
   'use strict';
-  const T=host.THREE,VERSION=2,MAX_EVENTS=96,STRIDE=32;
+  const T=host.THREE,VERSION=3,MAX_EVENTS=96,STRIDE=32;
   const LOCAL_PLAYER=-999,TEAMMATE=-998;
   const PROP=1,PIN=2,EXTRA=4,ELITE=8,RUNNER=16,BOSS=32,FALL=64,RAG=128,BAAL=256;
   const SHOT=1,WOUND=2,SPEECH=3,HURT=4,LENS=5,RELOAD=6,HIT=7,KILL=8,BURST=9,CAST=10,SPLASH=11,PICKUP=12,CRUMBLE=13;
@@ -119,6 +119,7 @@
       if(w?.active)(fronts??=[]).push([slot,q(w.x),q(w.y),q(w.z),q(wrapped(w.yaw),1000),q(w.distance),+!!w.flaming]);
     }
     return {v:VERSION,f:fronts,t:c.frame,l:game.level,w:world.sceneFrame(),p:game.pickupFrame(),c:visuals,o:bolts,
+      z:game.hazardFrame?.()??[0,[],[],[]],
       g:+!!world.sectorGate?.open,x:+!!game.exitMarker,a:actors,b:broken,s:shots,e:c.log.map(x=>x.a)};
   }
   const int=(v,lo,hi)=>Number.isSafeInteger(v)&&v>=lo&&v<=hi;
@@ -188,7 +189,7 @@
         if(a[2]!==LOCAL_PLAYER&&a[2]!==TEAMMATE&&!int(a[2],0,total+recipes.length-1)&&!int(a[2],9000,9003))return false;
         for(let i=9;i<=14;i++)if(Math.abs(a[i])>100)return false;
       }
-      if(a[1]===HURT&&(!int(a[2],0,1000)||!int(a[3],0,1000)))return false;
+      if(a[1]===HURT&&(!int(a[2],0,2000)||!int(a[3],0,2000)))return false;
       if(a[1]===SPEECH){
         const recipe=recipes[a[2]];
         if(!recipe||(recipe.worldVoice?a[3]!==0:!int(a[3],1,recipe.catchphrases.length)))return false;
@@ -196,7 +197,7 @@
       if(a[1]===SHOT&&(!int(a[2],0,1)||!int(a[9],0,lastGun)||host.ArcCombat.order[a[9]]==='sword')||
          a[1]===WOUND&&(!int(a[3],0,zones.length-1)||!int(a[15],0,2)||a[4]<0||a[5]<0||!int(a[16],0,lastGun)||!int(a[17],1,3))||
          a[1]===RELOAD&&(!int(a[2],1,500)||!int(a[3],0,lastGun)||host.ArcCombat.order[a[3]]==='sword')||a[1]===LENS&&!int(a[2],0,100)||
-         a[1]===BURST&&!int(a[5],0,recipes.length)||a[1]===PICKUP&&(!int(a[2],0,supplies.length-1)||!int(a[3],0,1000)||a[4]<0))return false;
+         a[1]===BURST&&!int(a[5],0,recipes.length)||a[1]===PICKUP&&(!int(a[2],0,supplies.length-1)||!int(a[3],0,2000)||a[4]<0))return false;
       prior=a[0];
     }
     return true;
@@ -208,6 +209,7 @@
     group.name=['Villa','Nave','Uffici','Parlamento'][Math.min(3,Math.floor((level-1)/3))]+' · ospite';
     scene.add(group);world.bindReplica(true);
     const fx=host.ArcFX.createWorldFX(scene,world),loot=host.ArcCombat.createPickupReplica(world,group,level);
+    const hazards=host.UTHazards?.create({world,scene,emit:effect,replica:true});
     const cuts=player.sword||mateSword?host.UTSwordFX?.create(scene,world,fx):null;
     const waveFx=player.sword||mateSword?host.UTWaveFX?.create(scene,world,fx):null;
     const fronts=waveFx?Array.from({length:2},()=>({seen:0,start:new T.Vector3(),goal:new T.Vector3(),
@@ -477,7 +479,7 @@
     }
     function apply(frame){
       if(disposed||!prepareStage()||!valid(frame,last,seenProps.length-1,level,total,recipes,incoming,projectiles,cues)||
-          !world.validScene(frame.w)||!validFronts(frame.f))return false;
+          !world.validScene(frame.w)||!validFronts(frame.f)||hazards&&!hazards.valid(frame.z))return false;
       wanted.fill(0);
       for(const row of frame.a){
         const e=slots[row[0]];
@@ -491,6 +493,7 @@
         if(!(guest?player.sword:mateSword))return false;
       }
       if(!loot.apply(frame.p))return false;
+      hazards?.apply(frame.z);
       // Split before recycling a missing rig, once even if the event is
       // repeated in a later packet. Other effects replay in event order.
       if(cuts)for(const a of frame.e)if(a[0]>event&&a[1]===CUT&&(a[4]&SPLIT))cut(a,true);
@@ -564,6 +567,7 @@
       }
       rods.count=pins;if(pins)rods.instanceMatrix.needsUpdate=true;
       loot.update(dt);
+      hazards?.update(dt);
       for(const b of bosses)b.encounter.stepNotes(dt);
       for(const o of bolts)if(o.root.visible)o.root.position.lerp(o.goal,blend);
       for(const o of projectiles)if(o?.root.visible){
@@ -574,7 +578,8 @@
       bars.update(live);cuts?.update(dt);fx.update(dt);
     }
     function aimDistance(o,d,max=45){
-      let nearest=max;
+      const prop=hazards?.ray(o,d,max);
+      let nearest=prop?Math.min(max,prop.distance):max;
       for(const e of live){
         const scale=e.scale||1,dx=e.p.x-o.x,dy=e.p.y+.92*scale-o.y,dz=e.p.z-o.z;
         const depth=dx*d.x+dy*d.y+dz*d.z;
@@ -589,7 +594,7 @@
       for(const e of slots)if(e.seen)release(e);
       for(const m of all)m.dispose();
       for(const b of bosses)b.encounter?.dispose();
-      world.bindReplica(false);loot.dispose();bars.dispose();cuts?.dispose();waveFx?.dispose();fx.dispose();
+      world.bindReplica(false);hazards?.dispose();loot.dispose();bars.dispose();cuts?.dispose();waveFx?.dispose();fx.dispose();
       rods.dispose();rods.geometry.dispose();rods.material.dispose();
       boltGeo.dispose();boltMat.dispose();
       exitMaterial.dispose();ring.geometry.dispose();arrow.geometry.dispose();

@@ -6,9 +6,9 @@
  const floorNames=['SALA MACCHINE','SERVER FARM','LABORATORIO'];
  const floorColors=[warm,ice,mint];
 
- // A short mechanical bell, the latch of the gate and the ship's foghorn.
+ // The latch of the gate and the ship's foghorn.
  function effectBuffer(context,type){
-  const rate=24000,duration=type==='horn'?1.52:type==='bell'?.73:.32;
+  const rate=24000,duration=type==='horn'?1.52:.32;
   const buffer=context.createBuffer(1,Math.ceil(rate*duration),rate);
   const samples=buffer.getChannelData(0);
   let seed=12731,filtered=0;
@@ -20,9 +20,6 @@
     const phase=2*PI*(111*t+1.1*(1-Math.exp(-11*t)));
     const pressure=Math.min(1,t*9,Math.max(0,(duration-t)*2.1));
     samples[i]=pressure*(.070*Math.sin(phase)+.045*Math.sin(phase*2.013)+.029*Math.sin(phase*3)+.048*filtered);
-   }else if(type==='bell'){
-    const ring=Math.sin(2*PI*1382*t)+.59*Math.sin(2*PI*2040*t)+.37*Math.sin(2*PI*3135*t);
-    samples[i]=(.13*ring+.15*filtered)*Math.exp(-5*t)*end*Math.min(1,1100*t);
    }else{
     samples[i]=(.7*filtered+.18*Math.sin(t*1290))*(Math.exp(-33*t)+.7*Math.exp(-52*Math.abs(t-.105)))*end;
    }
@@ -30,61 +27,14 @@
   return buffer;
  }
 
- // The first spoken exchange uses the original recording and its subtitle cues.
- // Clocks belong to this session so a late decode cannot restart a retired scene.
- function opening(options,complete){
-  const {audio,bus,decode,loadBinary}=options;
-  const panel=document.getElementById('hud');
-  const caption=document.createElement('span'),skip=document.createElement('button');
-  caption.id='liveCaption';caption.hidden=true;caption.setAttribute('role','status');
-  skip.id='liveSkip';skip.type='button';skip.textContent='Salta TV';
-  skip.addEventListener('pointerdown',ev=>ev.stopPropagation());
-  skip.onclick=()=>{complete();options.skip?.()};
-  panel.append(caption,skip);
-  const lines=host.UTStory.timeline('house').lines.slice(0,2);
-  const lead=lines[0].start-.15;
-  let cancelled=false,current=null,source=null,shown=false;
-  for(const [i,l] of lines.entries()){
-   l.start-=lead;l.end-=lead;
-   if(audio&&bus?.voices&&decode&&loadBinary){
-    loadBinary('audio-story/house-'+(i+1)+'.wav').then(raw=>{
-     if(!cancelled)l.buffer=decode(audio,raw);
-    }).catch(()=>{ /* The subtitle is still available offline. */ });
-   }
-  }
-  function silence(){
-   if(source){source.stop();source.disconnect();source=null;host.UTAccess?.focusSpeech?.(false)}
-  }
-  function update(time,ring){
-   const line=lines.find(item=>time>=item.start&&time<item.end);
-   if(line!==current){silence();current=line}
-   if(line?.buffer&&!source&&audio.state==='running'&&time-line.start<line.buffer.duration){
-    source=audio.createBufferSource();
-    source.buffer=line.buffer;
-    source.connect(bus.voices);
-    source.start(0,time-line.start);
-    host.UTAccess?.focusSpeech?.(true);
-   }
-   let words='';
-   if(line){
-    const setting=host.UTAccess?.captions||'boss';
-    const silent=!source||!host.UTAccess?.voicesAudible;
-    if(silent||setting==='all'||(setting==='boss'&&!line.hero)){
-     let i=0;
-     while(i+2<line.words.length&&time-line.start>=line.words[i+2])i+=2;
-     const original=line.words[i+1];
-     words=(line.hero?'':'TV 7  ·  ')+(host.UTAccess?.translate?.(original)??original);
-    }
-   }
-   if(ring&&host.UTAccess?.captions!=='off')words='[Suonano alla porta]';
-   if(words!==caption.textContent)caption.textContent=words;
-   if(!!words!==shown){shown=!!words;caption.hidden=!shown}
-   if(time>=lines[1].end)complete();
-  }
-  function stop(){
-   cancelled=true;silence();skip.remove();caption.remove();
-  }
-  return {update,stop,silence};
+ // The same slow wave moves the horizon in the prologue and on deck.
+ // Local camera roll only, capped under half a degree. No player or aim offset.
+ const motion=host.matchMedia?.('(prefers-reduced-motion: reduce)');
+ function shipRollAt(t){
+  if(motion?.matches||host.ArcUI?.shipMotion?.()===false)return 0;
+  const amount=host.UTAccess?.shake??1;
+  const u=Math.min(1,Math.max(0,t*.5));
+  return amount*u*u*(3-2*u)*(.0062*Math.sin(.76*t)+.0022*Math.sin(1.23*t));
  }
 
  function create({T,kind,layers,resources,H,spawn,free,doors,roomTelevision,sectorGate,lift,parliamentStage,low,enableTextures}){
@@ -92,11 +42,10 @@
   const origin={...spawn};
   const plane=new T.PlaneGeometry(1,1);
   resources.push(plane);
-  const motion=host.matchMedia?.('(prefers-reduced-motion: reduce)');
   let active=false,paused=false,level=0,time=0,config=null;
-  let exitTime=-1,phaseTime=-1,opened=false,bellPlayed=false,telecast=null;
-  let television,assembly,cabin,officeScreen,pressScreen,studio,doorSign,gateSign,wrapping,papers;
-  const handles=[],beacons=[],pennants=[],spots=[];
+  let exitTime=-1,phaseTime=-1,opened=false;
+  let assembly,cabin,officeScreen,pressScreen,studio,gateSign,wrapping,papers;
+  const beacons=[],pennants=[],spots=[];
   const playing=new Set();
 
   function sound(type){
@@ -198,16 +147,15 @@
   function house(){
    const screen=roomTelevision?.screen;
    if(screen){
-    television=display(layers[0],'TV 7',screen.x,screen.y,screen.z,2.72,1.48);
+    const television=display(layers[0],'TV 7',screen.x,screen.y,screen.z,2.72,1.48);
     if(television){
      roomTelevision.meshRoot=television.mesh;
-     television.show('TV 7   /   KUVENDI','IN DIRETTA',ice);
+     television.show('TV 7   /   KUVENDI','FINE DIRETTA',ice);
     }
    }
    const door=doors.find(d=>d.x===-5&&d.z===-4);
    if(door){
-    for(const leaf of door.leaves)handles.push(leaf.meshes[2]);
-    doorSign=display(layers[0],'Ingresso',-5.118,2.67,-4,1.85,.56,-PI/2);
+    const doorSign=display(layers[0],'Ingresso',-5.118,2.67,-4,1.85,.56,-PI/2);
     doorSign?.show('VILLA','INGRESSO',warm);
    }
    gateSign=display(layers[0],'Giardino',0,3.04,1.835,2.65,.68);
@@ -301,21 +249,12 @@
    }
   }
 
-  function endTV(){
-   telecast?.stop();telecast=null;
-   television?.show('TV 7','SEGNALE ASSENTE',red);
-   doorSign?.show('VILLA','INGRESSO',warm);
-   for(const handle of handles)handle.rotation.z=0;
-  }
   function start(options){
    if(active)stop();
    config=options;active=true;paused=false;level=options.level;
-   opened=false;bellPlayed=false;exitTime=phaseTime=-1;time=0;
+   opened=false;exitTime=phaseTime=-1;time=0;
    if(wrapping)wrapping.mesh.visible=level===3&&!sectorGate.open;
    if(options.mode==='training')return;
-   if(kind==='house'&&level===1&&!options.retry&&enableTextures){
-    telecast=opening(options,endTV);
-   }
    if(level===4)sound('horn');
   }
 
@@ -352,18 +291,6 @@
   function tick(dt){
    if(!active||paused)return;
    time+=Math.max(0,Math.min(dt,.25));
-   if(telecast){
-    if(roomTelevision?.destroyed)endTV();
-    else{
-     const bell=time>=8&&time<9.3;
-     if(bell&&!bellPlayed){bellPlayed=true;sound('bell')}
-     const heading=time<2.2?'IN DIRETTA':time<5.4?'MIGLIORAMENTI':time<7.7?'MENO TASSE':'UN PAESE LIBERO';
-     television?.show('TV 7   /   KUVENDI',heading,ice);
-     if(bellPlayed)doorSign?.show('SUONANO ALLA PORTA','INGRESSO',mint);
-     for(const handle of handles)handle.rotation.z=bell?-.44*Math.sin((time-8)*PI*3.1):0;
-     telecast.update(time,bell);
-    }
-   }
    if(cabin){
     const index=Math.max(0,Math.min(2,lift.floor));
     cabin.show(lift.phase==='moving'?'IN SALITA':'ASCENSORE','PIANO 0'+(index+1),floorColors[index],index);
@@ -407,13 +334,14 @@
    }
   }
   function pause(){
-   paused=true;telecast?.silence();
+   paused=true;
    for(const source of playing){source.stop();source.disconnect()}
    playing.clear();
   }
   function resume(){paused=false}
-  function stop(){pause();endTV();active=false;config=null}
-  return {prepare,start,tick,sync,pause,resume,stop};
+  function stop(){pause();active=false;config=null}
+  function shipRoll(){return active&&kind==='ship'?shipRollAt(time):0}
+  return {prepare,start,tick,sync,pause,resume,stop,shipRoll};
  }
- host.UTDirection={create};
+ host.UTDirection={create,shipRollAt};
 })(typeof window==='undefined'?globalThis:window);

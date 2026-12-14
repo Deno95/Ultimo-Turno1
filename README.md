@@ -1,12 +1,10 @@
 # Ultimo Turno
 
-Gioco Android in WebView con Three.js. Questo ramo contiene la **2.0.0 beta**, codice 18, con target Android 16 (API 36). L’APK di collaudo si installa separatamente con identificativo `it.atelier.ultimoturno.online.beta`. Per la distribuzione il pacchetto principale resta `it.atelier.ultimoturno.online`. [Istruzioni Android](build/COMPILAZIONE.md) · [Registro delle prove](docs/PROVE.md)
+Gioco Android in WebView con Three.js. Questo ramo contiene la **2.1.0 beta**, codice 19, con target Android 16 (API 36). L’APK di collaudo si installa separatamente con identificativo `it.atelier.ultimoturno.online.beta21`. Per la distribuzione il pacchetto principale resta `it.atelier.ultimoturno.online`. [Istruzioni Android](build/COMPILAZIONE.md) · [Registro delle prove](docs/PROVE.md)
 
 ## Prologhi di campagna
 
-All’inizio della campagna il giocatore può muoversi in soggiorno mentre continua il notiziario. La porta e il campanello indicano dove guardare. **Salta TV** chiude il dialogo. In coppia la simulazione mantiene la stessa partenza per entrambi. I livelli 4, 7 e 10 conservano i prologhi di Nave, Compagnia e Parlamento.
-
-Nei prologhi separati ciascuno può saltare la propria scena. **Riprova** riparte direttamente dal gioco. Dopo l’uscita dal livello 13 il televisore chiude la storia. A campagna completata l’epilogo si rivede da **Scegli livello**.
+In Arcade singolo i prologhi aprono Villa, Nave, Compagnia e Parlamento ai livelli 1, 4, 7 e 10. **Salta** porta subito alla partita. **Riprova**, Training e co-op avviano direttamente il livello. Dopo l’uscita dal livello 13 il televisore chiude la storia. A campagna completata l’epilogo si rivede da **Scegli livello**.
 
 Le nove battute locali in `build_apk/assets/audio-story/` seguono il volume Voci. In Impostazioni si possono attivare i sottotitoli di entrambi gli interlocutori. Se le voci sono mute o una battuta non è disponibile il gioco ne mostra il testo. L’MP3 originale resta privato, fuori dal repository. Lo script facoltativo `tools/prepare_story_audio.py` serve solo per ripetere il montaggio a partire dall’originale.
 
@@ -16,11 +14,19 @@ Le nove battute locali in `build_apk/assets/audio-story/` seguono il volume Voci
 
 Spingi il joystick fino al bordo per correre. La barra sopra il joystick misura sei secondi di corsa. Quando è esaurita, rallenta o lascia il joystick e recupera almeno un quarto prima di scattare di nuovo. La capriola conserva il proprio comando. In pausa, l’uscita e **Riprendi** restano in basso mentre scorre il contenuto.
 
-In **Personaggio** puoi vedere gli eroi prima dello sblocco. Con qualità bassa viene mostrato un ritratto statico. In armeria puoi confrontare le opzioni e leggere quanti Lek mancano. In **Impostazioni** puoi personalizzare i comandi e regolare separatamente musica, voci, effetti e ambiente. Puoi anche regolare le scosse, disattivare la Bullet Cam in singolo e usare sottotitoli e indicazioni direzionali.
+In **Personaggio** puoi vedere gli eroi prima dello sblocco. Trascina il modello per ruotarlo oppure usa le frecce e il pulsante **Schiena**, anche a qualità bassa. In armeria puoi confrontare le opzioni e leggere quanti Lek mancano. In **Impostazioni** puoi personalizzare i comandi e regolare separatamente musica, voci, effetti e ambiente. Puoi anche regolare le scosse, disattivare la Bullet Cam in singolo e usare sottotitoli e indicazioni direzionali.
 
-In **Impostazioni** puoi trasferire un profilo fra due installazioni 2.0. Conserva il codice in privato. La beta ha un archivio separato e parte con un profilo nuovo. Il formato precedente viene migrato all’aggiornamento della stessa app con firma compatibile.
+In **Impostazioni** puoi trasferire un profilo dalla 2.0 alla 2.1. Conserva il codice in privato. La beta ha un archivio separato e parte con un profilo nuovo. Il formato precedente viene migrato all’aggiornamento della stessa app con firma compatibile.
 
 In co-op copia il codice stanza o usa il pannello di condivisione Android. La schermata di caricamento mostra lo stato dei due telefoni. Se il compagno cade, segui la freccia, controlla il piano e avvicinati senza ostacoli finché la barra **offrendo RAKI** è piena.
+
+## Novità della 2.1
+
+- **Personaggio → Personalizzato** mostra una sagoma nera. Con 5.000.000 Lek puoi aprire l’editor, scegliere dieci caratteristiche, controllare il riepilogo e confermare la spesa. L’aspetto diventa definitivo nel profilo e resta visibile anche al compagno. L’aquila rimane sulla schiena.
+- **Armeria → Potenziamenti** offre tre incrementi permanenti del 3% per danni, cadenza e velocità di ricarica. Costano rispettivamente 300.000, 600.000 e 900.000 Lek per caratteristica e per arma ammessa. In coppia si usano i valori base dell’equipaggiamento.
+- Sulla **Nave** il rollio è inferiore a mezzo grado, si può disattivare nelle impostazioni e rispetta la riduzione del movimento. Cambia l’inquadratura e lascia invariata la simulazione.
+- Gli estintori colpiti eliminano zombie comuni ed élite entro 2,5 m, rispettando pareti e dislivelli. I giocatori e i boss sono immuni. La nube bianca si dissolve in 5 secondi.
+- I lampi illuminano brevemente la scena anche quando il telefono deve elaborare più passi di simulazione per fotogramma. Disattivando le scosse si attenua la luce locale.
 
 ## Suono e movimento
 
@@ -36,17 +42,17 @@ Tocca **Attacca** per un fendente o tieni premuto per ripetere il ciclo. Il prim
 
 L’onda attraversa più avversari e rompe vetri e arredi distruttibili. Le pareti e le porte chiuse la fermano. Zombie comuni ed Élite cadono con un solo colpo. I primi tre fendenti infliggono ai boss 122 danni ciascuno, il quarto 366 in totale anche se colpiscono sia la lama sia l’onda. Baal mantiene la transizione a metà vita.
 
-Ogni 60 secondi la spada si infiamma per 15 secondi al posto del lanciagranate. Anche l’onda lanciata durante il bonus incendia i nemici. Gli altri personaggi conservano la propria dotazione.
+Ogni 60 secondi la spada si infiamma per 15 secondi al posto del lanciagranate. Durante il bonus i colpi incendiano il terreno per 3 secondi in un raggio di 2 m. Gli zombie prendono fuoco. Sui boss il danno dei fendenti e dell’onda raddoppia, senza sommare di nuovo lama e onda sullo stesso bersaglio. Gli altri personaggi conservano la propria dotazione.
 
 ## Riprendere il lavoro da telefono
 
 Apri il progetto in una sessione cloud collegata al repository. Indica il ramo e la modifica desiderata. Le [regole operative](AGENTS.md), la [mappa dei moduli](ARCHITECTURE_MAP.md) e le [specifiche recuperate](SPEC_MASTER.md) raccolgono il contesto di sviluppo.
 
-Il workflow **Ultimo Turno 2.0 Android** esegue i test, compila un APK di prova e produce un AAB da firmare in privato. Le build in prova usano una chiave temporanea. Prima di reinstallare una beta, esporta il profilo. La variante principale usa la chiave di distribuzione gestita per l’app.
+Il workflow **Ultimo Turno 2.1 Android** esegue i test, compila un APK di prova e produce un AAB da firmare in privato. Le build in prova usano una chiave temporanea. Prima di reinstallare una beta, esporta il profilo. La variante principale usa la chiave di distribuzione gestita per l’app.
 
 ## Giocare da due reti diverse
 
-Installa la stessa versione **2.0** sui due telefoni. Il relay è già configurato. Apri **Gioca in due → Internet**, scegli il livello e crea una stanza. L’altra persona sceglie **Entra con codice** e inserisce le otto cifre. Con **Wi-Fi locale** serve anche l’IP mostrato da chi ospita. Per configurare un altro server vedi la [guida Android](build/COOP.md).
+Installa la stessa versione **2.1** sui due telefoni. Il relay è già configurato. Apri **Gioca in due → Internet**, scegli il livello e crea una stanza. L’altra persona sceglie **Entra con codice** e inserisce le otto cifre. Con **Wi-Fi locale** serve anche l’IP mostrato da chi ospita. Per configurare un altro server vedi la [guida Android](build/COOP.md).
 
 Il **rientro entro 30 secondi** richiede il [servizio 2.0](relay/README.md) su Internet e la sessione ancora attiva sul telefono che ospita. Il servizio precedente consente di iniziare una partita tra due beta. Dopo una caduta occorre creare una nuova stanza. La rete locale usa la connessione diretta.
 
@@ -158,9 +164,9 @@ Ogni impatto su uno zombie solleva una nube e proietta gocce che seguono la grav
 
 ## Campagna e Parlamento
 
-Edo Ramo parte con i valori base. Rispetto a Edo, Salo Beriso ha il 3% in più di velocità e danno e Aaron Velai il 6%. I bonus valgono per camminata, corsa e danni. La capriola ha la stessa durata e distanza per tutti. Le statistiche sono visibili nella scelta del personaggio.
+Edo Ramo e il personaggio personalizzato hanno 100 HP. Salo Beriso ha 110 HP e il 10% in più di danni e velocità. Aron Velaj ha 115 HP e il 15% in più di danni e velocità. Skanderbeg ha 200 HP. Cambiando eroe si conserva la percentuale di vita. I bonus di movimento valgono per camminata e corsa. La capriola ha la stessa durata e distanza per tutti.
 
-I tre modelli hanno spalle e braccia più definite, pieghe sul denim e scarpe con suola e lacci. Edo porta un taglio corto sfumato, Salo ha capelli brizzolati e Aaron ha un codino con inerzia. L’apertura e la forma della bocca seguono le otto voci registrate. In co-op ogni giocatore parla dopo tre eliminazioni personali valide.
+I tre modelli hanno spalle e braccia più definite, pieghe sul denim e scarpe con suola e lacci. Edo porta un taglio corto sfumato, Salo ha capelli brizzolati e Aron ha un codino con inerzia. L’apertura e la forma della bocca seguono le otto voci registrate. In co-op ogni giocatore parla dopo tre eliminazioni personali valide.
 
 I vasi si rompono in frammenti curvi, i tavoli in sezioni del piano, gambe e schegge. I vetri reagiscono agli impatti e alle esplosioni. I pezzi rimbalzano e restano a terra finché il gioco riutilizza i posti più vecchi per mantenere un limite di memoria. Il profilo Bassa riduce i frammenti.
 

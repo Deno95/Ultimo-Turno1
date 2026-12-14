@@ -17,9 +17,10 @@
   const HEROES_SAVE = 'turno.heroes';
   const HEROES = [
    {id:'edo', bonus:0, name:'Edo Ramo', world:1, unlockLevel:1, sex:'Uomo', build:1, scaleY:1.07, widthScale:1.00, hair:0, buzz:true, hairColor:3, hairColorHex:'#2b2522', skin:1, shirt:0, face:1, shirtColor:'#b81414', backEagle:true, goldChain:true, gait:'incerto'},
-   {id:'salo', bonus:.03, name:'Salo Beriso', world:2, unlockLevel:4, sex:'Uomo', build:1, scaleY:0.92, widthScale:1.02, hair:1, whiteHair:true, hairColor:3, hairColorHex:'#eef1f6', skin:0, shirt:0, face:0, shirtColor:'#b81414', backEagle:true, goldChain:true, gait:'incerto'},
-   {id:'aaron', bonus:.06, name:'Aaron Velai', world:3, unlockLevel:7, sex:'Uomo', build:0, scaleY:1.06, widthScale:0.88, hair:2, hairColor:0, hairColorHex:'#5a3822', skin:1, shirt:0, face:2, shirtColor:'#b81414', backEagle:true, goldChain:true, gait:'incerto'},
-   {id:'skanderbeg',name:'Skanderbeg',price:7000000,sword:true,bonus:0,world:0,sex:'Uomo',build:1,scaleY:1.06,widthScale:1.07,hair:0,hairColor:3,hairColorHex:'#a39c90',skin:1,shirt:0,face:2,shirtColor:'#58201f',gait:'incerto'}
+   {id:'salo', bonus:.10, name:'Salo Beriso', world:2, unlockLevel:4, sex:'Uomo', build:1, scaleY:0.92, widthScale:1.02, hair:1, whiteHair:true, hairColor:3, hairColorHex:'#eef1f6', skin:0, shirt:0, face:0, shirtColor:'#b81414', backEagle:true, goldChain:true, gait:'incerto'},
+   {id:'aaron', bonus:.15, name:'Aron Velaj', world:3, unlockLevel:7, sex:'Uomo', build:0, scaleY:1.06, widthScale:0.88, hair:2, hairColor:0, hairColorHex:'#5a3822', skin:1, shirt:0, face:2, shirtColor:'#b81414', backEagle:true, goldChain:true, gait:'incerto'},
+   {id:'skanderbeg',name:'Skanderbeg',price:7000000,sword:true,bonus:0,world:0,sex:'Uomo',build:1,scaleY:1.06,widthScale:1.07,hair:0,hairColor:3,hairColorHex:'#a39c90',skin:1,shirt:0,face:2,shirtColor:'#58201f',gait:'incerto'},
+   window.UTCustom.look(window.ArcEconomy.customHero)
   ];
   const clamp = (v,lo,hi) => Math.min(hi, Math.max(lo,v));
   const shortest = a => Math.atan2(Math.sin(a),Math.cos(a));
@@ -58,7 +59,7 @@
   // A trial borrows a model. It never writes the selected hero to disk.
   const activeHero = () => HEROES.find(h=>h.id===(session?.trial?'skanderbeg':selectedHeroId))||HEROES[0];
   const heroStates = () => HEROES.map(h => ({
-    id: h.id, name: h.name, bonus: h.bonus, world: h.world, unlocked: unlockedHeroes.has(h.id), active: h.id === selectedHeroId,
+    id: h.id, name: h.name, bonus: window.ArcCombat.heroStats(h.id).bonus, maxHp: window.ArcCombat.heroStats(h.id).maxHp, design:h.design, world: h.world, unlocked: unlockedHeroes.has(h.id), active: h.id === selectedHeroId,
     sword:!!h.sword,price:h.price||0,
     lockText: h.price ? window.ArcEconomy?.format(h.price)||'7.000.000 Lek' : h.world > 1 ? 'Sblocca al Mondo ' + h.world : 'Sbloccato'
   }));
@@ -1021,7 +1022,7 @@
   }
   function makeActor(look) {
     if(hero){scene.remove(hero.root);hero.dispose();}
-    player.heroBonus=look.bonus;player.sword=!!look.sword;
+    window.ArcCombat.applyHero(player,look.id);
     hero=window.ArcActors.create(look,false);
     hero.equip(player.sword?'sword':'pistol');
     scene.add(hero.root);carried='';heroTime=0;heroHP=100;
@@ -1051,9 +1052,20 @@
     Object.assign(ui.input,{x:0,y:0,lookX:0,lookY:0,fire:false});
     ui.resetInput?.();
   }
+  function createHero(design){
+    if(section!=='menu'||session?.trial||!economy||unlockedHeroes.has('custom'))
+      return {ok:false,message:'Creazione non disponibile.'};
+    const receipt=economy.createHero(design);
+    if(!receipt.ok)return receipt;
+    // Keep the original reference for the 3D preview, including on a warm boot.
+    Object.assign(HEROES.find(h=>h.id==='custom'),window.UTCustom.look(receipt.hero));
+    syncHeroUnlocks();
+    selectHero('custom');
+    return receipt;
+  }
   function buyHero(id){
     const hero=HEROES.find(h=>h.id===id);
-    if(session?.trial||!hero?.price||!economy||session?.mode==='coop'||section!=='menu'&&section!=='paused')
+    if(id!=='skanderbeg'||session?.trial||!hero?.price||!economy||session?.mode==='coop'||section!=='menu'&&section!=='paused')
       return {ok:false,message:'Acquisto non disponibile.'};
     if(combat?.bulletCam.active)return {ok:false,message:'Attendi la fine della Bullet Cam.'};
     if(!unlockedHeroes.has(id)){
@@ -1228,7 +1240,7 @@
     // The host chooses from their co-op save. Both devices load that exact map.
     const level=coop?request.info.level:arcade?clamp(Math.trunc(Number(request.level)||1),1,progress.unlocked):1;
     const kind=arcade?LEVELS[level-1]:WORLDS.includes(request.world)?request.world:'empty';
-    const chapter=window.UTStory?.eligible(kind,level,mode,request.retry);
+    const chapter=mode==='arcade'&&window.UTStory?.eligible(kind,level,mode,request.retry);
     const trial=mode==='training'&&request.trial===true;
     window.UTEpilogue?.close();
     if(chapter)menuAudio?.menu(false,.55);
@@ -1255,8 +1267,8 @@
     }
     world.direction?.prepare(level,mode);
     placeAtSpawn();
-    player.heroBonus=activeHero().bonus;player.sword=!!activeHero().sword;
     if(preparedHero!==activeHero().id)makeActor(activeHero());
+    else window.ArcCombat.applyHero(player,activeHero().id);
     preparedHero=null;
     if(arcade)await nextFrame();
     if(id!==loadingId)return;
@@ -1264,8 +1276,7 @@
     if(arcade)await nextFrame();
     if(id!==loadingId)return;
     hero.damageLook.prepare();
-    const openingDelay=arcade&&level===1&&!request.retry&&world.direction?11:0;
-    const options={scene,world,player,mode,level,trial,openingDelay,playZombieVoice,releaseZombieVoice,getPlayerBody:()=>hero.contactBody(),effect:cue,
+    const options={scene,world,player,mode,level,trial,playZombieVoice,releaseZombieVoice,getPlayerBody:()=>hero.contactBody(),effect:cue,
       onChange(){hudClock=1;},onFinish(won,stats){
       if(coop){coopLink.end(won,stats);return}
       stopZombieAudio();stopAmbience();
@@ -1274,7 +1285,9 @@
       player.speed=player.vx=player.vz=0;Object.assign(prior,player);sendHUD();
     }};
     if(coop){
-      const mateLook=HEROES.find(h=>h.id===request.info.mateId);
+      const mateLook=request.info.mateId==='custom'
+        ? window.UTCustom.look(request.info.mateCustom)
+        : HEROES.find(h=>h.id===request.info.mateId);
       partnerName=mateLook?.name||'Compagno';
       combat=window.UTCoopGame.create({...options,...request.info,mateLook,link:coopLink});
       Object.assign(prior,player);
@@ -1316,10 +1329,8 @@
     performanceLog.reset();
     ui.showGame();startAmbience();
     world.direction?.start({
-      level:session.level,mode:session.mode,retry:session.retry,
-      audio,loadBinary,decode:decodeWavFallback,
-      bus:audio?{voices:soundBus('voices'),effects:soundBus('effects')}:null,
-      skip(){if(session?.mode==='arcade')combat?.skipOpening?.()}
+      level:session.level,mode:session.mode,audio,
+      bus:audio?{effects:soundBus('effects')}:null
     });
     environmentAudio?.update(player,yaw,world.presidencyFlag);
     sendHUD();aimLayoutDirty=true;updateCamera(1,true);resolveAim();updateActor(0,player);cue('stage');
@@ -1659,7 +1670,9 @@
       if(hero)hero.root.visible=true;
     }
     focus.copy(camera.position).addScaledVector(forward,10);
-    camera.lookAt(focus);camera.updateMatrixWorld();Object.assign(gameplayCam,{x:camera.position.x,y:camera.position.y,z:camera.position.z});
+    camera.lookAt(focus);
+    if(worldKind==='ship')camera.rotateZ(world.direction?.shipRoll()||0);
+    camera.updateMatrixWorld();Object.assign(gameplayCam,{x:camera.position.x,y:camera.position.y,z:camera.position.z});
   }
   // The shoulder spring stays in its own coordinate frame. The close-up
   // camera never feeds back into aiming, collision recovery or the next shot.
@@ -1895,6 +1908,7 @@
     }
     if(quality.high&&reducedEffects<2&&bloomPass)bloomPass.render(scene,camera,horror?.50:.20);
     else renderer.render(scene,camera);
+    window.ArcFX.presented(scene);
     placeBossTag();
     if(active){camera.quaternion.copy(cleanRotation);camera.updateMatrixWorld();}
   }
@@ -2050,7 +2064,7 @@
   window.addEventListener('pageshow',foreground);
   window.addEventListener('focus',foreground);
   ui.setAutoQuality?.(autoQuality);
-  ui.init({start,selectHero,buyHero,
+  ui.init({start,selectHero,buyHero,createHero,
     campaignCompleted:()=>progress.completed,replayEnding:showEnding,
     coopHost(level){return coopLink?.host(selectedHeroId,undefined,hostedLevel(level))},
     coopHostOnline(level){return coopLink?.host(selectedHeroId,window.UTRelay,hostedLevel(level))},

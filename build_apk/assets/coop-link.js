@@ -2,7 +2,9 @@
  * in FIFO order and provide their own room code. No dependency on Three. */
 (function(host){
  'use strict';
- const VERSION='UT/2.0/5',MAX_BYTES=128*1024;
+ // Game and resume protocols have different lifetimes. Negotiate the game
+ // first so a 2.0 player sees the familiar version error before loading.
+ const VERSION='UT/2.1/6',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
  // Standalone WebViews and tests can establish a link before loading Three.
  const quotas=[12,24,36,42,48,54,60,66,72,78,84,90,96];
  const quota=(level,variant)=>host.ArcCombat?.coopQuota?.(level,variant)??(level===13&&variant==='B'?58:quotas[level-1]);
@@ -14,7 +16,8 @@
  const FAILED='Connessione interrotta. Controlla la rete e riprova.';
  const TIMEOUT='Il compagno non risponde. Ricreate la stanza.';
  const now=()=>host.performance?.now?.()??Date.now();
- const hero=id=>id==='edo'||id==='salo'||id==='aaron'||id==='skanderbeg';
+ const hero=id=>id==='edo'||id==='salo'||id==='aaron'||id==='skanderbeg'||id==='custom';
+ const customOK=design=>record(design)&&safe(design)&&host.UTCustom?.valid(design)===true;
  const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
  const codeOK=v=>typeof v==='string'&&/^\d{8}$/.test(v);
  function privateIP(ip){
@@ -146,7 +149,8 @@
     s.phase='loading';s.deadline=now()+90000;
     cb.status?.('connected',{level:s.level,host:s.host,variant:s.variant});
     if(session!==s)return;
-    const ok=await cb.load?.({host:s.host,mateId:s.mateId,seed:s.seed,level:s.level,variant:s.variant,continuing});
+    const ok=await cb.load?.({host:s.host,localId:s.local,mateId:s.mateId,mateCustom:s.mateCustom,
+     seed:s.seed,level:s.level,variant:s.variant,continuing});
     if(session!==s||s.round!==round)return; // Never revive a superseded load.
     if(ok===false)throw Error();
     s.localReady=true;
@@ -282,8 +286,13 @@
    if(s.phase==='hello'){
     if(key!=='hello'||p.length!==3||!Array.isArray(data)||data.length!==3)return stop(s,INVALID);
     if(data[0]!==VERSION)return stop(s,'Versioni incompatibili. Aggiornate il gioco su entrambi i telefoni.');
-    const [,mateId,choice]=data;
+    const [,appearance,choice]=data;
+    const mateId=Array.isArray(appearance)?appearance[0]:appearance;
     if(!hero(mateId))return stop(s,INVALID);
+    if(mateId==='custom'){
+     if(!Array.isArray(appearance)||appearance.length!==2||!customOK(appearance[1]))return stop(s,INVALID);
+     s.mateCustom=Object.freeze({...appearance[1]});
+    }else if(typeof appearance!=='string')return stop(s,INVALID);
     if(s.host){
      if(choice!==null)return stop(s,INVALID);
     }else{
@@ -292,7 +301,15 @@
      [s.level,s.seed,s.variant]=choice;
     }
     s.mateId=mateId;s.incoming=seq;s.lastReceived=now();
+    // The deployed relay recognizes this transport greeting and returns
+    // separate, private resume tickets. No appearance or profile data is needed.
+    if(s.online&&!send(s,'hello',[RESUME_PROTOCOL,null,null]))return;
     load(s,false);return;
+   }
+   if(s.phase==='loading'&&s.online&&key==='hello'&&!s.transportReady&&p.length===3&&
+      Array.isArray(data)&&data.length===3&&data[0]===RESUME_PROTOCOL&&data[1]===null&&data[2]===null){
+    s.transportReady=true;s.incoming=seq;s.lastReceived=now();
+    return;
    }
    if(s.recovery){
     if(p.length!==4)return stop(s,INVALID);
@@ -372,7 +389,8 @@
     }
     if(kind==='connected'&&s.phase==='opening'&&text===(s.host?'host':'guest')){
      s.connected=true;s.phase='hello';s.lastReceived=now();s.deadline=s.lastReceived+16000;
-     send(s,'hello',[VERSION,s.local,s.host?[s.level,s.seed,s.variant,quota(s.level,s.variant)]:null]);return;
+     const appearance=s.local==='custom'?['custom',s.localCustom]:s.local;
+     send(s,'hello',[VERSION,appearance,s.host?[s.level,s.seed,s.variant,quota(s.level,s.variant)]:null]);return;
     }
     if(kind==='data'&&s.connected){packet(s,text);return}
     stop(s,INVALID);
@@ -380,6 +398,10 @@
   }
   function open(leader,id,ip,code,lan=host.TurnoLAN,level=1){
    leave();
+   const localCustom=id==='custom'?host.ArcEconomy?.customHero:null;
+   if(id==='custom'&&!customOK(localCustom)){
+    cb.closed?.('Aspetto del personaggio non disponibile. Riapri Personaggi.');return false;
+   }
    if(leader&&!validLevel(level)){cb.closed?.('Scegli un livello disponibile.');return false}
    const online=lan!==host.TurnoLAN;
    if(!lan){cb.closed?.('La co-op locale richiede la versione Android con rete locale.');return false}
@@ -390,6 +412,7 @@
    recipient?.leave();
    const s=session=recipient={lan,online,host:leader,local:hero(id)?id:'edo',seed:leader?chooseSeed():null,
     variant:host.ArcCombat?.variant==='B'?'B':'A',recovery:null,result:null,
+    localCustom:localCustom?{...localCustom}:null,mateCustom:null,transportReady:false,
     level:leader?level:0,round:1,phase:'opening',connected:false,localReady:false,peerReady:false,paused:false,
     incoming:0,outgoing:0,lastReceived:0,lastSent:0,deadline:now()+(online?90000:leader?600000:16000),
     retry:null,blocked:null,pending:[],receive,leave};

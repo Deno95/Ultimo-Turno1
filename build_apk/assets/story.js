@@ -2,8 +2,13 @@
    Times refer to the cleaned clips, never to the source file with spoken slates. */
 (function(host){
  'use strict';
+ // Shared seconds on the same clock as the voice tracks. The silent action
+ // after Edo's reply can breathe without retiming any recorded syllables.
+ const houseMotion={
+  buttons:[.38,1.08,1.78],turnFrom:-.24,turnTo:1.13,liftFrom:.93,liftTo:3.98
+ };
  const chapters={
-  house:{level:1,lead:2.30,gaps:[.43,.53],tail:2.60,lengths:[1.62,9.07,6.67],cues:[
+  house:{level:1,lead:2.30,gaps:[.43,.53],tail:houseMotion.liftTo+.78,lengths:[1.62,9.07,6.67],cues:[
    [0,'Po këta bythqirat…'],
    [0,'Perché noi promettiamo miglioramenti,',3.13,'miglioramenti, tasse in meno,',5.57,'e vogliamo un Paese libero,',7.83,'libero!'],
    [0,'Ça mutin po thotë bythqiri?',3.06,'Gli strappo la bocca, gli strappo,',4.93,'figlio di puttana!']
@@ -22,7 +27,7 @@
   ]}
  };
  function eligible(world,level,mode,retry){
-  return !(world==='house'&&host.UTDirection)&&!retry&&(mode==='arcade'||mode==='coop')&&Number.isInteger(level)&&chapters[world]?.level===level;
+  return !retry&&mode==='arcade'&&Number.isInteger(level)&&chapters[world]?.level===level;
  }
  const clip=x=>Math.max(0,Math.min(1,x));
  function envelope(buffer){
@@ -153,12 +158,15 @@
   return {lines,duration,render,dispose,schedule:(when,offset,bus)=>schedule(audio,world,lines,duration,when,offset,bus)};
  }
 
- // The network stays in its existing load barrier until each local player
- // has finished or skipped. The world never advances beneath a cutscene.
+ // Only solo Arcade may hold up a level for a film. A stale co-op
+ // callback must not touch the renderer, overlay or audio bus.
  function play(options){
-  const {world,look,renderer,audio,bus,isPaused,coop,resize}=options;
+  if(options.coop||options.mode&&options.mode!=='arcade'){
+   return {finished:Promise.resolve(),finish(){},pause(){},resume(){},elapsed:0,playing:false}
+  }
+  const {world,look,renderer,audio,bus,isPaused,resize}=options;
   const by=id=>document.getElementById(id);
-  const overlay=by('storyScreen'),skip=by('storySkip'),cancel=by('storyLeave');
+  const overlay=by('storyScreen'),skip=by('storySkip');
   const veil=by('storyVeil'),captions=by('storyDialogue'),speaker=by('storyName'),line=by('storyText');
   let done=false,paused=false,film=null,track=null,request=0,clock=0,prev=0,elapsed=0,sounded=false,audioFailed=false;
   let resolve;
@@ -172,7 +180,7 @@
    done=true;clearTimeout(deadline);
    cancelAnimationFrame(request);
    document.body.removeAttribute('data-story');
-   overlay.hidden=captions.hidden=true;skip.onclick=cancel.onclick=null;
+   overlay.hidden=captions.hidden=true;skip.onclick=null;
    try{stop();film?.dispose()}catch(e){console.warn('Chiusura della scena',e)}
    resolve()
   }
@@ -233,13 +241,12 @@
    const c=renderer.domElement;
    film.render(0,0,c.width/Math.max(1,c.height));
    paused=true;
-   cancel.hidden=!coop;
-   cancel.onclick=options.leave;skip.onclick=finish;
+   skip.onclick=finish;
    captions.hidden=true;line.textContent='';veil.style.opacity='1';
    overlay.hidden=false;document.body.dataset.story=world;
    request=requestAnimationFrame(tick)
   }).catch(failed);
   return {finished,finish,pause,resume,get elapsed(){return elapsed},get playing(){return !!film&&!done}}
  }
- host.UTStory={eligible,prepare,play,timeline};
+ host.UTStory={eligible,prepare,play,timeline,houseMotion};
 })(typeof window==='undefined'?globalThis:window);

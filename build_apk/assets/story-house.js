@@ -196,6 +196,8 @@
   lens.lookAt(0,villainY-.092,0);lens.updateProjectionMatrix();
   const hs={time:0,dt:0,seat:1,turn:0,lift:0,walk:0,gesture:0,mouth:0,yaw:0,pitch:0,zap:0};
   const vs={...hs,seat:0};
+  const motion=host.UTStory.houseMotion,buttons=motion.buttons;
+  const press=age=>sm(-.145,0,age)*(1-sm(.025,.205,age));
   let tvFrame=-1;
   function broadcast(t,dt,mouth){
    const f=Math.floor(t*(low?15:30));
@@ -215,10 +217,10 @@
   }
   function update(t,dt,heroMouth,villainMouth){
    const u=sm(0,news.start+1.6,t),v=sm(news.start+.92,news.end-.31,t);
-   const channel=t<.38?0:t<1.08?1:t<1.78?2:3;
-   const since=t-(channel===0?0:channel===1?.38:channel===2?1.08:1.78);
+   const channel=t<buttons[0]?0:t<buttons[1]?1:t<buttons[2]?2:3;
+   const since=channel?t-buttons[channel-1]:t;
    const tuning=channel>0&&since<.086;
-   const on=t>1.92;
+   const on=t>buttons[2]+.14;
    if(on&&t<last.start+.2)broadcast(t,dt,villainMouth);
    image.material=on?live:tuning?snow:feeds[channel];
    caption.visible=on;
@@ -227,10 +229,12 @@
    key.color.setHex(channel===2?0xffbe99:0xb0deff);
    const beat=t-last.end;
    hs.time=t;hs.dt=dt;hs.mouth=heroMouth;
-   hs.turn=sm(-.30,.90,beat);hs.lift=sm(.55,1.86,beat);
+   hs.turn=sm(motion.turnFrom,motion.turnTo,beat);
+   // Each arm poses with its own easing. Advance their shared phase evenly.
+   hs.lift=Math.max(0,Math.min(1,(beat-motion.liftFrom)/(motion.liftTo-motion.liftFrom)));
    hs.yaw=-.08*sm(last.start,last.start+1,t)-.15*sm(last.start+3.1,last.end-.4,t);
    hs.pitch=.035*Math.cos(2*t)-.12*sm(last.start+2.6,last.start+3.4,t);
-   hs.zap=t<2.1?Math.max(0,1-Math.abs(t-.38)*6,1-Math.abs(t-1.08)*6,1-Math.abs(t-1.78)*6):0;
+   hs.zap=t<2.1?Math.max(press(t-buttons[0]),press(t-buttons[1]),press(t-buttons[2])):0;
    hero.pose(hs);
    if(t<news.start+1.28){
     shot(.64+.12*u,1.35+.021*u,-1.57+.20*u,.49+.03*u,1.09+.02*u,1.25,37-1.6*u)
@@ -238,12 +242,16 @@
     shot(.58-.22*v,1.54-.09*v,1.01+.30*v,cx,cy,cz,38-2*v)
    }else if(t<last.start+2.8){
     shot(.81+.09*v,1.34,-1.15,.41,1.16,1.32,34)
-   }else if(beat<-.41){
+   }else if(beat<-.08){
     const p=sm(last.start+2.8,last.end,t);
     shot(-1.28+.09*p,1.205+.10*p,.83+.14*p,0,1.24,0,27-3*p)
+   }else if(beat<motion.liftFrom){
+    // Show the release from Edo's left, clear of the shoulder and face.
+    const p=sm(-.08,.64,beat);
+    shot(.91-.05*p,1.03-.11*p,1.34-.12*p,.316,.957-.399*p,.39-.25*p,32)
    }else{
-    const p=sm(-.41,1.45,beat);
-    shot(-1.43+.20*p,1.17-.09*p,-.47+.19*p,0,1.20-.015*p,.035+.086*p,32.5-1.5*p)
+    const p=sm(motion.liftFrom,motion.liftTo,beat);
+    shot(-1.63+.18*p,1.036+.05*p,-.28+.17*p,0,.966+.096*p,.065+.05*p,42-3.3*p)
    }
   }
   function dispose(){

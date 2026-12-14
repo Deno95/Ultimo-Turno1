@@ -13,6 +13,20 @@
   // on the two hard finishes keeps moving bevels readable without an environment map.
   for(const material of finishes.slice(0,2)){
     material.onBeforeCompile=shader=>{
+      // A tiny local-space finish catches grazing light. Fade high frequencies
+      // before they can shimmer in the distant view or in the floor reflection.
+      shader.vertexShader='varying vec3 vFinish;\n'+shader.vertexShader.replace(
+        '#include <begin_vertex>', '#include <begin_vertex>\n vFinish = position;');
+      shader.fragmentShader='varying vec3 vFinish;\n'+shader.fragmentShader.replace(
+        '#include <roughnessmap_fragment>',`
+          #include <roughnessmap_fragment>
+          vec2 uvFinish=vec2(dot(vFinish.xy,vec2(.73,.88)),vFinish.z);
+          float detail=1.-smoothstep(.002,.012,length(fwidth(uvFinish)));
+          float grain=sin(uvFinish.x*670.+sin(uvFinish.y*82.));
+          float brushed=sin(uvFinish.x*283.+uvFinish.y*17.);
+          roughnessFactor=clamp(roughnessFactor+detail*(.036*grain+.05*brushed),.21,.85);
+          diffuseColor.rgb*=1.+detail*(.035*grain+.026*brushed);
+        `);
       shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`
         #include <lights_fragment_end>
         vec3 reflection=inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix);
@@ -67,7 +81,10 @@
         vertex.fromBufferAttribute(p,i).applyMatrix4(matrix).sub(batch.node.position);
         normal.fromBufferAttribute(n,i).applyMatrix3(nm).normalize();
         dst.p.push(vertex.x,vertex.y,vertex.z);dst.n.push(normal.x,normal.y,normal.z);
-        dst.c.push(grain.r,grain.g,grain.b);
+        // Baked edge tint keeps bevels legible even with the reduced lighting preset.
+        const edge=layer<2?Math.max(0,1-Math.max(Math.abs(normal.x),Math.abs(normal.y),Math.abs(normal.z))):0;
+        const wear=edge*(.42+.32*Math.sin(vertex.z*154+vertex.y*63));
+        dst.c.push(grain.r+wear*.28,grain.g+wear*.31,grain.b+wear*.32);
       }
       g.dispose();
     }
@@ -397,7 +414,7 @@
     g.setAttribute('uv',new T.Float32BufferAttribute(uvs,2));
     g.setAttribute('layer',new T.Float32BufferAttribute(layers,1));g.setIndex(indices);return g;
   }
-  function muzzleFlames(group){
+  function muzzleFlames(group,presentation){
     const cosmetic=fxRandom(9123);
     const geometry=flameGeometry();
     const material=new T.ShaderMaterial({transparent:true,side:T.DoubleSide,depthWrite:false,
@@ -414,8 +431,11 @@
           float edge=.62+.18*sin(12.*along+noiseSeed)+.09*sin(24.*along-noiseSeed);
           float d=(1.-smoothstep(edge*.43,edge+.24,u))*(1.-smoothstep(.72,1.,along));
           float inner=(1.-smoothstep(.04,.51,u))*(1.-smoothstep(.16,.76,along));
-          vec3 tone=mix(flameColor,vec3(1.,.96,.79),inner);
-          float a=d*(.87-.42*along);
+          float flicker=sin(29.*along+noiseSeed)*sin(11.*u-noiseSeed);
+          float rim=smoothstep(.18,.85,u+.48*along);
+          vec3 tone=mix(flameColor,vec3(1.,.23,.035),rim*.70);
+          tone=mix(tone,vec3(1.,.975,.87),inner);
+          float a=d*(.91-.47*along)*(1.+rim*.33*flicker);
           if(a<.03)discard;
           gl_FragColor=vec4(tone,a);
           #include <colorspace_fragment>
@@ -429,14 +449,15 @@
       const o=pool.pop()||items.shift();o.p.copy(p);o.q.setFromUnitVectors(forward,dir);
       o.q.multiply(roll.setFromAxisAngle(forward,cosmetic()*6.28));
       o.color.set(s.tint);o.width=s.w*(.89+cosmetic()*.2);o.length=s.l*(1.15+cosmetic()*.28);
-      o.t=0;o.life=.073+cosmetic()*.019;items.push(o);
+      o.t=0;o.born=presentation.frame;o.life=.073+cosmetic()*.019;items.push(o);
     }
     function step(dt){
       let count=0;
       for(let i=items.length-1;i>=0;i--){
-        const o=items[i];o.t+=dt;
+        const o=items[i];
+        o.t=o.born===presentation.frame?Math.min(.009,o.t+dt):o.t+dt;
         if(o.t>=o.life){pool.push(o);items.splice(i,1);continue;}
-        const phase=o.t/o.life,w=o.width*(1.-phase*.69),len=o.length*(1.-phase*.85);
+        const phase=o.t/o.life,w=o.width*(1.-phase*.64),len=o.length*(1.-phase*.88);
         scale.set(w,w,len);matrix.compose(o.p,o.q,scale);mesh.setMatrixAt(count,matrix);mesh.setColorAt(count,o.color);count++;
       }
       mesh.count=count;mesh.visible=count>0;
@@ -539,6 +560,20 @@
     const geo=new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),7);
     const mat=new T.MeshStandardMaterial({roughness:.15,metalness:0,map:tearTexture(),alphaTest:.42});
     mat.onBeforeCompile=shader=>{
+      // A tiny local-space finish catches grazing light. Fade high frequencies
+      // before they can shimmer in the distant view or in the floor reflection.
+      shader.vertexShader='varying vec3 vFinish;\n'+shader.vertexShader.replace(
+        '#include <begin_vertex>', '#include <begin_vertex>\n vFinish = position;');
+      shader.fragmentShader='varying vec3 vFinish;\n'+shader.fragmentShader.replace(
+        '#include <roughnessmap_fragment>',`
+          #include <roughnessmap_fragment>
+          vec2 uvFinish=vec2(dot(vFinish.xy,vec2(.73,.88)),vFinish.z);
+          float detail=1.-smoothstep(.002,.012,length(fwidth(uvFinish)));
+          float grain=sin(uvFinish.x*670.+sin(uvFinish.y*82.));
+          float brushed=sin(uvFinish.x*283.+uvFinish.y*17.);
+          roughnessFactor=clamp(roughnessFactor+detail*(.036*grain+.05*brushed),.21,.85);
+          diffuseColor.rgb*=1.+detail*(.035*grain+.026*brushed);
+        `);
       shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`
         #include <lights_fragment_end>
         vec3 reflection=inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix);
@@ -991,7 +1026,14 @@
   // session: created with the atmosphere at startup and shared by every level, so the
   // light count, and with it every lit shader program, never changes between levels.
   const flashLights=new WeakMap(),muzzlePools=new WeakMap();
-  const MUZZLE_POOL_SIZE=4,MUZZLE_FADE_TIME=.075;
+  const MUZZLE_POOL_SIZE=4,MUZZLE_FADE_TIME=.108;
+  // A slow device can run multiple simulation ticks per rendered frame.
+  // Keep the first flash until that frame reaches the display. Reflection
+  // passes never advance the clock. Headless simulations use elapsed time.
+  function presented(scene){
+    const pool=muzzlePools.get(scene);
+    if(pool)pool.frame=(pool.frame||0)+1;
+  }
   function sharedFlash(scene){
     let l=flashLights.get(scene);
     if(!l){l=new T.PointLight(0xffc984,0,3.8,2);l.name='Lampo effetti';scene.add(l);flashLights.set(scene,l)}
@@ -1001,7 +1043,7 @@
   function sharedMuzzlePool(scene){
     let pool=muzzlePools.get(scene);
     if(!pool){
-      pool={slots:[],cursor:0,limit:MUZZLE_POOL_SIZE};
+      pool={slots:[],cursor:0,limit:MUZZLE_POOL_SIZE,frame:NaN};
       for(let i=0;i<MUZZLE_POOL_SIZE;i++){
         const l=new T.PointLight(0xffa448,0,6.5,2);
         l.name='Vampa volata '+(i+1);
@@ -1273,7 +1315,8 @@
   function createWorldFX(scene,world) {
     const cosmetic=fxRandom(0x47256);
     const group=new T.Group();group.name='Effetti arcade';scene.add(group);
-    const glints=billboardBatch(group,190,true),haze=billboardBatch(group,150,false),flames=muzzleFlames(group);
+    const muzzlePool=sharedMuzzlePool(scene);
+    const glints=billboardBatch(group,190,true),haze=billboardBatch(group,150,false),flames=muzzleFlames(group,muzzlePool);
     const random=fxRandom(0x47e1bd),mist=arterialMist(group,random);
     const puff=createImpactMist(haze,world);
     const liquid=liquidSplashes(group,world,haze,random);
@@ -1290,7 +1333,6 @@
     trail.instanceMatrix.setUsage(T.DynamicDrawUsage);group.add(trail);
     const tracerPool=Array.from({length:40},()=>({start:new T.Vector3(),direction:new T.Vector3(),color:new T.Color()})),tracers=[];
     const flashLight=sharedFlash(scene);
-    const muzzlePool=sharedMuzzlePool(scene);
     let flashDecay=30,flashBase=3.8;
     const tmp=new T.Vector3(),velocity=new T.Vector3(),origin=new T.Vector3(),up=new T.Vector3(0,1,0);
     const obj=new T.Object3D(),color=new T.Color(),direction=new T.Vector3();
@@ -1377,9 +1419,10 @@
       }
       muzzlePool.cursor=(muzzlePool.slots.indexOf(chosen)+1)%muzzlePool.limit;
       chosen.light.position.copy(at);
-      chosen.light.color.setHex(0xffa448);
-      chosen.light.distance=6.5;
-      chosen.peak=Math.max(1.25,amount*1.55);
+      chosen.born=muzzlePool.frame;
+      chosen.light.color.setRGB(1,.70,.38);
+      chosen.light.distance=3.45;
+      chosen.peak=Math.min(2.7,.58+amount*.61)*(host.UTAccess?.shake===0?.40:1);
       chosen.light.intensity=chosen.peak;
       chosen.age=0;chosen.active=true;
     }
@@ -1607,9 +1650,14 @@
       if(flashLight.intensity<.016){flashLight.intensity=0;flashDecay=30;flashLight.distance=3.8}
       for(const m of muzzlePool.slots){
         if(!m.active)continue;
-        m.age+=dt;
+        m.age=m.born===muzzlePool.frame?Math.min(.009,m.age+dt):m.age+dt;
         if(m.age>=MUZZLE_FADE_TIME){m.active=false;m.light.intensity=0}
-        else m.light.intensity=m.peak*Math.exp(-m.age/.016);
+        else {
+          const warmth=Math.min(1,Math.max(0,m.age-.009)/.044);
+          m.light.color.setRGB(1,.70-.36*warmth,.38-.32*warmth);
+          const decay=Math.max(0,m.age-.009);
+          m.light.intensity=m.peak*Math.exp(-decay/.025)*(1-warmth*.18);
+        }
       }
       let count=0;
       for(let i=tracers.length-1;i>=0;i--){
@@ -1994,5 +2042,5 @@
   }
   // Reserve the same scene lights before shader compilation and on level entry.
   function prepareLighting(scene){sharedFlash(scene);sharedMuzzlePool(scene)}
-  host.ArcFX={createWeapon,hasWeapon,weaponForm:id=>weaponForm[id]||id,createWorldFX,createAtmosphere,createBloomPass,prepareLighting,playAudio,warmHurtAudio};
+  host.ArcFX={presented,createWeapon,hasWeapon,weaponForm:id=>weaponForm[id]||id,createWorldFX,createAtmosphere,createBloomPass,prepareLighting,playAudio,warmHurtAudio};
 })(typeof window==='undefined'?globalThis:window);

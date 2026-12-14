@@ -11,7 +11,7 @@
   Math.abs(p[3])<=.8&&p.slice(4,9).every(n=>n===0||n===1)&&p.slice(9,12).every(n=>Math.abs(n)<128)&&Number.isInteger(p[12])&&p[12]>=0&&p[12]<=arms.length;
  // A pose carries the stroke number, normalized phase and fire state.
  // Only the simulation can set them. Inputs still carry a single action bit.
- const poseValid=p=>packet(p,18)&&p.slice(0,3).every(n=>Math.abs(n)<45)&&p[6]>=0&&p[6]<=100&&
+ const poseValid=(p,maxHp=200)=>packet(p,18)&&p.slice(0,3).every(n=>Math.abs(n)<45)&&p[6]>=0&&p[6]<=maxHp&&
   Math.abs(p[3])<3.15&&Math.abs(p[4])<=12&&Math.abs(p[5])<=12&&p[7]>=-1&&p[7]<=1&&
   p[8]>=0&&p[8]<=1&&p[9]>=0&&p[9]<=6&&p[10]>=0&&p[10]<=1.16&&
   (p[11]===1||p[11]===0)&&Math.abs(p[12])<3.15&&Math.abs(p[13])<=.8&&Math.abs(p[14])<=32&&
@@ -86,10 +86,14 @@
   else if(!t||t.x!==d[0]||t.y!==d[1]||t.z!==d[2])view.destination={x:d[0],y:d[1],z:d[2]};
  }
  const emptyInput=()=>({x:0,y:0,sprint:false,joystickEdge:false,fire:false,roll:false,reload:false});
- function create({scene,world,player,mateLook,host:authority,seed,level=1,variant=host.ArcCombat.variant,openingDelay=0,link,effect,playZombieVoice,releaseZombieVoice,getPlayerBody,onChange,onFinish}){
+ function create({scene,world,player,localId,mateLook,host:authority,seed,level=1,variant=host.ArcCombat.variant,link,effect,playZombieVoice,releaseZombieVoice,getPlayerBody,onChange,onFinish}){
   const origin=world.spawn,other=host.ArcActors.create(mateLook,false);
-  const partner={...origin,sword:!!mateLook.sword,hp:100,maxHp:100,invulnerable:false,vx:0,vz:0,vy:0,speed:0,heroBonus:mateLook.bonus};
-  player.hp=player.maxHp=100;player.invulnerable=false;
+  const partner={...origin,sword:!!mateLook.sword,invulnerable:false,vx:0,vz:0,vy:0,speed:0};
+  // Both devices derive the same caps and bonuses from known ids. Appearance
+  // never authorizes client-supplied health, movement, or damage values.
+  host.ArcCombat.applyHero(player,localId??player.heroId??(player.sword?'skanderbeg':'edo'));
+  host.ArcCombat.applyHero(partner,mateLook.id);
+  player.hp=player.maxHp;partner.hp=partner.maxHp;player.invulnerable=false;
   player.x=origin.x+(authority?-.55:.55);partner.x=origin.x+(authority?.55:-.55);
   const first=partner.sword?'sword':'pistol';
   other.equip(first);other.damageLook.prepare();scene.add(other.root);
@@ -109,14 +113,15 @@
   }
   const total=host.ArcCombat.coopQuota(level,variant);
   const view={mode:'coop',level,weapon:'pistol',weapons:['pistol'],capacity:12,ammo:12,reserve:Infinity,points:0,
-   score:0,kills:0,personalKills:0,mateKills:0,rescues:0,mateRescues:0,total,remaining:total,wave:1,hp:100,maxHp:100,mateHp:100,mateName:mateLook.name,
+   score:0,kills:0,personalKills:0,mateKills:0,rescues:0,mateRescues:0,total,remaining:total,wave:1,
+   hp:player.hp,maxHp:player.maxHp,mateHp:partner.hp,mateMaxHp:partner.maxHp,mateName:mateLook.name,
    revive:0,mateRevive:0,down:false,mateDown:false,armor:0,specialAmmo:0,overdrive:0,adrenaline:0,
    bossHp:0,bossMaxHp:0,bossPhase:1,zoneName:'',crossing:false,sectorHalf:null,reloadProgress:-1};
   Object.assign(view,{sword:!!player.sword,mateWeapon:first,slash:3,slashProgress:-1,slashYaw:0,flaming:false,
    mateSlash:3,mateSlashProgress:-1,mateSlashYaw:0,mateFlaming:false});
   if(player.sword)Object.assign(view,{weapon:'sword',weapons:['sword'],ammoTable:{},capacity:0,ammo:0,reserve:0});
   let lastPose=0;
-  let active=true,age=0,sendClock=0,lastInput=-1,aimYaw=0,aimPitch=0,flash=0,otherHp=100,
+  let active=true,age=0,sendClock=0,lastInput=-1,aimYaw=0,aimPitch=0,flash=0,otherHp=partner.hp,
    selfYaw=0,selfPitch=0,gotFrame=false,requestedReload=false,requestedRoll=false,tap=false,ended=false;
   let game=null,replica=null,allyReload=-1,allyRoll=0,held=first,request=0,fireEdge=false;
   let previousKills=0,previousMateKills=0;
@@ -142,7 +147,7 @@
    }
    effect(type,data);
   }
-  if(authority)game=host.ArcCombat.create({scene,world,player,partner,mode:'coop',level,variant,openingDelay,
+  if(authority)game=host.ArcCombat.create({scene,world,player,partner,mode:'coop',level,variant,openingDelay:0,
    ambushSeed:seed,playZombieVoice,getPlayerBody,getPartnerBody:()=>other.contactBody(),effect:actorEffect,onChange,
    onFinish(won,s){
     if(ended)return;
@@ -159,7 +164,7 @@
   }
   function animateMate(dt){
    const p=partner;
-   if(p.hp!==otherHp){other.damageLook.health(p.hp);otherHp=p.hp}
+   if(p.hp!==otherHp){other.damageLook.health(100*p.hp/p.maxHp);otherHp=p.hp}
    flash*=Math.exp(-dt*12.5);
    listener.x=player.x;listener.y=player.y+1.55;listener.z=player.z;
    const state=game||view,slashProgress=p.hp<=0?-1:game?game.mateSlashProgress:interpolated(view.mateSlashProgress);
@@ -200,7 +205,8 @@
    a.currentFloorIndex=world.floorIndexAt(a.y);
   }
   function frame(packet,snap=false){
-   if(authority||!active||!packet||!poseValid(packet.a)||!poseValid(packet.b)||!validStatus(packet.s,level,variant))return false;
+   if(authority||!active||!packet||!poseValid(packet.a,partner.maxHp)||!poseValid(packet.b,player.maxHp)||
+     !validStatus(packet.s,level,variant))return false;
    const {a,b,s}=packet;
    if(!matches(a,s.w[1],partner.sword)||!matches(b,s.w[0],player.sword)||
       s.n[3]<previousKills||s.n[4]<previousMateKills||!replica.apply(packet.entities))return false;

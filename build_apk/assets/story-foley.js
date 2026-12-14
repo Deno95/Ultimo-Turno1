@@ -201,14 +201,16 @@
   play('room',0);
   const last=lines[lines.length-1];
   switch(world){
-   case 'house':
-    [.38,1.08,1.78].forEach((time,i)=>{
+   case 'house':{
+    const {buttons,liftFrom,liftTo}=host.UTStory.houseMotion;
+    buttons.forEach((time,i)=>{
      play('button',time,[1,.87,.94][i]);
      play('static'+i,time+.049);
     });
     play('fabric',last.end+.1);
-    play('metal',last.end+1.46);
+    play('metal',last.end+liftFrom+.79*(liftTo-liftFrom));
     break;
+   }
    case 'ship':play('hull',lines[0].end+.12);break;
    case 'office':play('lift',lines[0].end-.12);break;
    case 'parliament':

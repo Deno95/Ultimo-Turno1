@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="coop-support.css">
 <script defer src="three.js"></script>
 <script defer src="roster.js"></script>
+<script defer src="custom-hero.js"></script>
 <link rel="stylesheet" href="profile.css">
 <script defer src="profile.js"></script>
 <link rel="stylesheet" href="access.css">
@@ -27,6 +28,7 @@
 <script defer src="skanderbeg.js"></script>
 <script defer src="actors.js"></script>
 <link rel="stylesheet" href="hero-preview.css">
+<link rel="stylesheet" href="custom-hero.css">
 <script defer src="hero-preview.js"></script>
 <script defer src="parliament.js"></script>
 <script defer src="direction.js"></script>
@@ -38,6 +40,7 @@
 <script defer src="sword-wave.js"></script>
 <link rel="stylesheet" href="wave-hud.css">
 <script defer src="wave-hud.js"></script>
+<script defer src="zones.js"></script>
 <script defer src="combat.js"></script>
 <link rel="stylesheet" href="campaign.css">
 <script defer src="campaign-stills.js"></script>
@@ -140,7 +143,7 @@
       <i id="rescueArrow" data-icon="heading" aria-hidden="true"></i>
       <strong id="rescueRange"></strong><small id="rescueHint"></small>
      </div>
-     <strong id="mateName">Compagno</strong><span id="mateInfo">Vita · 100%</span>
+     <strong id="mateName">Compagno</strong><span id="mateInfo">Vita · 100/100</span>
      <span class="mateTrack" aria-hidden="true"><b id="mateBar"></b></span>
      <div id="reviveMeter" hidden role="progressbar" aria-labelledby="reviveLabel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
       <strong id="reviveLabel">Offri il rakì</strong>
@@ -216,6 +219,7 @@
   <div id="vitals">
    <span class="hpRead" id="healthMeter" role="progressbar" aria-label="Vita" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
     <i data-icon="life" aria-hidden="true"></i><span class="hpRail" aria-hidden="true"><span id="hpTrail"></span><b id="hpBar"></b></span>
+    <strong id="hpValue" aria-hidden="true">100/100</strong>
    </span>
    <span class="armorRead" id="armorMeter" role="progressbar" aria-label="Armatura" aria-valuemin="0" aria-valuemax="100" hidden>
     <i data-icon="shield" aria-hidden="true"></i><span class="hpRail armorRail" aria-hidden="true"><b id="armorBar"></b></span>

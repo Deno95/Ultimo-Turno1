@@ -1,4 +1,4 @@
-/* Same split as home, with one accessible viewport shared by the model and its static portrait. */
+/* The turntable shares the existing canvas. Overlay controls leave the drag surface free. */
 #panelView.showingHero{display:flex}
 #panelView.showingHero #drawer{flex:none}
 #heroPreview{position:relative;display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;pointer-events:auto}
@@ -6,7 +6,16 @@
 #heroTurn:active{cursor:grabbing}
 #heroTurn:focus-visible{outline:2px solid #f4cd7a;outline-offset:-3px}
 #heroStill{position:absolute;width:100%;height:100%;object-fit:contain;pointer-events:none}
-#heroPreview.still #heroTurn{cursor:default}
+#heroOrbit{position:absolute;inset:0 0 auto;pointer-events:none}
+#heroOrbit button{position:absolute;pointer-events:auto;font:700 15px/1 'Barlow Condensed',Arial,sans-serif;letter-spacing:.025em;min-height:44px;color:#fff4ea;background:#14151ad9;border-radius:6px;border:1px solid #ffffff40;box-shadow:0 2px 6px #0003}
+#heroOrbit #heroRotateLeft,#heroOrbit #heroRotateRight{top:50%;transform:translateY(-50%);font:32px/1 Arial,sans-serif;width:44px;min-height:48px}
+#heroRotateLeft{left:clamp(5px,1vw,22px)}
+#heroRotateRight{right:clamp(5px,1vw,22px)}
+#heroReverse,#heroFull{top:6px;padding:0 11px}
+#heroReverse{right:6px}
+#heroFull{left:6px}
+#heroOrbit button:active{border-color:#ff6569;background:#502127}
+#heroOrbit button:focus-visible{outline:2px solid #ffd08c;outline-offset:1px}
 body[data-screen="heroes"] #menuShade,body[data-screen="heroOffer"]:has(.showingHero) #menuShade{background:none}
 #heroLegend{display:flex;align-items:center;justify-content:center;gap:clamp(8px,2.7vw,34px);padding:3px 4px max(8px,2.6vh);text-shadow:0 1px 5px #000;min-height:55px;text-align:center}
 #heroLegend strong,#heroLegend small{display:block}

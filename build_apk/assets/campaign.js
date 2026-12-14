@@ -5,6 +5,7 @@
  const titles=['La villa','Sala da pranzo','Giardino','Stiva','Ponte scoperto','Prua',
   'Sala macchine','Server farm','Laboratorio attico','Emiciclo','Corridoi','Viale del Parlamento','Seduta finale'];
  const number=new Intl.NumberFormat('it-IT',{maximumFractionDigits:0});
+ const statNumber=new Intl.NumberFormat('it-IT',{maximumFractionDigits:2});
  // A textured plan stays usable even in a developer checkout without WebP stills.
  // One local SVG per selection, no network requests or WebGL context.
  const plans=[
@@ -85,16 +86,16 @@
  function reference(el,name,data,home){
   const row=el('div','shopCompare');
   row.append(el('strong','',(home?'Base · ':'In uso · ')+name),
-   el('span','','Danno '+data.damage+'  ·  '+data.rpm+' colpi/min  ·  Caricatore '+data.clip));
+   el('span','','Danno '+statNumber.format(data.damage)+'  ·  '+data.rpm+' colpi/min  ·  Caricatore '+data.clip));
   return row;
  }
  function comparison(el,stats,baseline,name){
   const block=el('div','compareStats');
   block.setAttribute('role','group');block.setAttribute('aria-label','Confronto con '+name);
   for(const [key,label] of [['damage','Danno'],['rpm','Colpi/min'],['clip','Caricatore']]){
-   const line=el('span'),delta=stats[key]-baseline[key];
-   const diff=el('b',delta>0?'gain':delta<0?'loss':'same',delta>0?'+'+delta:delta<0?'−'+Math.abs(delta):'=');
-   line.append(el('small','',label),el('strong','',stats[key]),diff);
+   const line=el('span'),delta=Math.round((stats[key]-baseline[key])*100)/100;
+   const diff=el('b',delta>0?'gain':delta<0?'loss':'same',delta===0?'=':(delta>0?'+':'−')+statNumber.format(Math.abs(delta)));
+   line.append(el('small','',label),el('strong','',statNumber.format(stats[key])),diff);
    block.append(line);
   }
   return block;
@@ -118,5 +119,48 @@
   }
   return group;
  }
- host.UTCampaign={preview,close,reference,comparison,offer};
+ function upgradeList({parent,el,button,fmt,names,selected,onSelect,onBuy}){
+  const eco=host.ArcEconomy;
+  const items=['pistol',...eco.owned];
+  const id=items.includes(selected)?selected:items[0];
+  const picker=el('label','upgradePicker');
+  const select=el('select');
+  select.id='upgradeItem';
+  for(const key of items){
+   const option=el('option','',names[key]);
+   option.value=key;
+   select.append(option);
+  }
+  select.value=id;
+  select.onchange=()=>onSelect(select.value);
+  picker.append(el('span','','Oggetto'),select,el('small','','Potenziamenti permanenti in singolo'));
+  const grid=el('div','shopList upgradeList');
+  for(const stat of eco.gearStats(id)){
+   const atMax=stat.level>=stat.max;
+   const row=el('div','shopRow upgradeRow');
+   row.dataset.upgrade=stat.id;
+   const title=el('div','shopInfo');
+   const steps=el('span','upgradeSteps');
+   steps.setAttribute('aria-hidden','true');
+   for(let i=0;i<stat.max;i++)steps.append(el('b',i<stat.level?'filled':''));
+   const level=el('small','','Liv. '+stat.level+'/'+stat.max+' · +'+stat.percent+'%');
+   if(!atMax)level.append(el('strong','',' → +'+stat.nextPercent+'%'));
+   title.append(el('strong','',stat.name),steps,level);
+   const cost=button(atMax?'Massimo':fmt(stat.price),'shopBuy',()=>{
+    if(cost.disabled||!cost.isConnected)return;
+    cost.disabled=true;
+    onBuy(id,stat);
+   });
+   cost.disabled=atMax||!stat.can;
+   cost.dataset.gear=stat.id;
+   cost.setAttribute('aria-label',names[id]+' · '+stat.name+' · '+(atMax?'Massimo':'Passa a +'+stat.nextPercent+'% per '+fmt(stat.price)));
+   if(atMax)cost.classList.add('owned');
+   const state={state:atMax?'max':'buy',can:stat.can};
+   row.append(title,offer(el,cost,state,stat.price,eco.points,fmt,'upgrade-'+stat.id));
+   grid.append(row);
+  }
+  parent.append(picker,grid);
+  return grid;
+ }
+ host.UTCampaign={preview,close,reference,comparison,offer,upgradeList};
 })(window);
