@@ -1,0 +1,162 @@
+name: Ultimo Turno Online 1.6.1 - Android App Bundle
+
+"on":
+  push:
+    branches: [build/play-1.6.1]
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Controlla progetto e risorse
+        run: python3 tools/check_project.py
+
+      - name: Prepara gli strumenti Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          if [[ ! -s "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/aapt2" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          fi
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o bundletool.jar \
+            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  bundletool.jar' | sha256sum -c -
+
+      - name: Compila il modulo base ed esegui le verifiche di Google
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BLD="$(mktemp -d "$RUNNER_TEMP/play.XXXXXXXX")"
+          export AAB="$GITHUB_WORKSPACE/dist/Ultimo-Turno-Online-1.6.1.aab"
+          mkdir -p "$BLD/classes" "$BLD/dex" dist
+          SDK="$ANDROID_HOME/build-tools/36.0.0"
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-36/android.jar"
+          bundletool() { java -jar "$RUNNER_TEMP/bundletool.jar" "$@"; }
+
+          python3 -B - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          import os, sys
+          sys.path.insert(0, 'build')
+          from android import variant_manifest, ANDROID
+          path = Path(os.environ['BLD']) / 'AndroidManifest.xml'
+          variant_manifest('online', path)
+          tree = ET.parse(path)
+          tree.find('uses-sdk').set(ANDROID+'targetSdkVersion', '36')
+          tree.write(path, encoding='utf-8', xml_declaration=True)
+          PY
+
+          find native/src -name '*.java' -print | sort > "$BLD/sources"
+          javac -source 8 -target 8 -encoding UTF-8 -proc:none -Xlint:-options \
+            -classpath "$ANDROID_JAR" -d "$BLD/classes" @"$BLD/sources"
+          jar cf "$BLD/native.jar" -C "$BLD/classes" .
+          "$SDK/d8" --release --min-api 29 --lib "$ANDROID_JAR" --output "$BLD/dex" "$BLD/native.jar"
+          "$SDK/aapt2" compile --dir native/res -o "$BLD/res.zip"
+          "$SDK/aapt2" link --proto-format --manifest "$BLD/AndroidManifest.xml" \
+            -I "$ANDROID_JAR" -o "$BLD/proto.apk" "$BLD/res.zip"
+
+          python3 -B - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+          import os
+          b = Path(os.environ['BLD'])
+          root = Path('build_apk')
+          with ZipFile(b/'proto.apk') as proto, ZipFile(b/'base.zip', 'w', compression=ZIP_DEFLATED) as out:
+              for n in proto.namelist():
+                  if n == 'AndroidManifest.xml':
+                      out.writestr('manifest/AndroidManifest.xml', proto.read(n))
+                  elif n == 'resources.pb' or n.startswith('res/'):
+                      out.writestr(n, proto.read(n))
+              for p in sorted((b/'dex').glob('classes*.dex')):
+                  out.write(p, 'dex/' + p.name)
+              for p in sorted((root/'assets').rglob('*')):
+                  assert not p.is_symlink()
+                  if p.is_file():
+                      out.write(p, p.relative_to(root).as_posix())
+              assert {'dex/classes.dex','manifest/AndroidManifest.xml','resources.pb','assets/index.html'} <= set(out.namelist())
+          PY
+
+          bundletool build-bundle --modules="$BLD/base.zip" --output="$AAB"
+          bundletool validate --bundle="$AAB"
+          bundletool dump manifest --bundle="$AAB" --module=base > "$BLD/manifest.xml"
+          cat "$BLD/manifest.xml"
+
+          # A throwaway key is used only for the local universal APK smoke test.
+          # The upload key never enters the runner. Only the unsigned AAB is exported.
+          umask 077
+          openssl rand -hex 24 > "$BLD/pass"
+          trap 'rm -f -- "$BLD/test.p12" "$BLD/pass"' EXIT
+          keytool -genkeypair -storetype PKCS12 -alias test -keyalg RSA -keysize 2048 \
+            -keystore "$BLD/test.p12" -storepass:file "$BLD/pass" \
+            -dname "CN=Local bundle test" -validity 365 -noprompt
+          bundletool build-apks --bundle="$AAB" --output="$BLD/test.apks" --mode=universal \
+            --aapt2="$SDK/aapt2" --ks="$BLD/test.p12" --ks-key-alias=test \
+            --ks-pass="file:$BLD/pass" --key-pass="file:$BLD/pass"
+          unzip -p "$BLD/test.apks" universal.apk > "$BLD/universal.apk"
+          "$SDK/apksigner" verify --verbose "$BLD/universal.apk"
+          "$SDK/zipalign" -c -P 16 4 "$BLD/universal.apk"
+          "$SDK/aapt2" dump badging "$BLD/universal.apk" > "$BLD/badging.txt"
+          head -n 12 "$BLD/badging.txt"
+
+          python3 -B - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          from xml.etree import ElementTree as ET
+          import os
+          b = Path(os.environ['BLD'])
+          root = Path('build_apk')
+          a = '{http://schemas.android.com/apk/res/android}'
+          m = ET.parse(b/'manifest.xml').getroot()
+          assert m.get('package') == 'it.atelier.ultimoturno.online'
+          assert (m.get(a+'versionCode'), m.get(a+'versionName')) == ('14','1.6.1')
+          sdk = m.find('uses-sdk')
+          assert (sdk.get(a+'minSdkVersion'),sdk.get(a+'targetSdkVersion')) == ('29','36')
+          app = m.find('application')
+          assert app.get(a+'debuggable','false') == 'false'
+          assert app.find('activity').get(a+'name') == 'it.atelier.ultimoturno.GameActivity'
+          assert [p.get(a+'name') for p in m.findall('uses-permission')] == ['android.permission.INTERNET']
+          meta = {n.get(a+'name'): n.get(a+'value') for n in app.findall('meta-data')}
+          assert meta['it.atelier.ultimoturno.RELAY'] == 'wss://ultimo-turno-coop.onrender.com/room'
+          assert "launchable-activity: name='it.atelier.ultimoturno.GameActivity'" in (b/'badging.txt').read_text()
+          expected = {p.relative_to(root).as_posix():p for p in (root/'assets').rglob('*') if p.is_file()}
+          for path,prefix,dex in [(Path(os.environ['AAB']),'base/','base/dex/classes.dex'),(b/'universal.apk','','classes.dex')]:
+              with ZipFile(path) as z:
+                  assert z.testzip() is None
+                  names = z.namelist()
+                  assert len(names) == len(set(names))
+                  assert not any(n.endswith('.so') for n in names)
+                  assert z.read(dex).startswith(b'dex\n')
+                  assert {n[len(prefix):] for n in names if n.startswith(prefix+'assets/')} == set(expected)
+                  for name,src in expected.items():
+                      assert z.read(prefix+name) == src.read_bytes(), name
+                  if prefix:
+                      assert 'BundleConfig.pb' in names and 'base/resources.pb' in names
+                      assert not any(n.upper().endswith(('.RSA','.DSA','.EC','.SF')) for n in names)
+              print(path.name, len(expected), 'assets verified')
+          PY
+          sha256sum "$AAB"
+
+      - name: Verifica accesso pubblico alla privacy
+        continue-on-error: true
+        run: |
+          curl -fsSL --max-time 20 --retry 2 -o "$RUNNER_TEMP/public-privacy.txt" https://raw.githubusercontent.com/Deno95/Ultimo-Turno1/main/docs/PRIVACY.txt
+          cmp "$RUNNER_TEMP/public-privacy.txt" docs/PRIVACY.txt
+          echo "Public policy verified"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ultimo-Turno-Play
+          path: dist/Ultimo-Turno-Online-1.6.1.aab
+          if-no-files-found: error
+          retention-days: 7
