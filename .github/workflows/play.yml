@@ -124,6 +124,9 @@ jobs:
           assert (sdk.get(a+'minSdkVersion'),sdk.get(a+'targetSdkVersion')) == ('29','36')
           app = m.find('application')
           assert app.get(a+'debuggable','false') == 'false'
+          assert app.get(a+'label') == 'Ultimo Turno Online'
+          with ZipFile(Path(os.environ['AAB'])) as z:
+              assert any('online_icon' in n for n in z.namelist()), 'Icon missing'
           assert app.find('activity').get(a+'name') == 'it.atelier.ultimoturno.GameActivity'
           assert [p.get(a+'name') for p in m.findall('uses-permission')] == ['android.permission.INTERNET']
           meta = {n.get(a+'name'): n.get(a+'value') for n in app.findall('meta-data')}
