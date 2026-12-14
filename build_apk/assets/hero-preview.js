@@ -2,7 +2,7 @@
 (function(host){
  'use strict';
  // Set by tools/render_hero_stills.py when the four WebP files are packaged.
- const preRendered=false;
+ const preRendered=true;
  let current=null;
  function studio(T){
   const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.1,18);
