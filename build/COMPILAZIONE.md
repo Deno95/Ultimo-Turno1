@@ -11,11 +11,11 @@ Codice proposto 18, Android minimo 10 (API 29), compilazione e target Android 16
 | `test` | `it.atelier.ultimoturno.assettest` | Test offline |
 | `cloud` | `it.atelier.ultimoturno.cloud` | Edizione Cloud offline |
 
-Il sorgente comune è in `native/`. Il gioco WebView si trova in `client/assets/`. I checkout con la struttura precedente possono usare `build_apk/assets/`. L’opzione `--assets` permette di indicare una cartella diversa. Tutti i percorsi dei comandi seguenti partono dalla radice del progetto.
+Il sorgente comune è in `native/`. Il gioco WebView si trova in `build_apk/assets/`. L’opzione `--assets` permette di indicare una cartella diversa. Tutti i percorsi dei comandi seguenti partono dalla radice del progetto.
 
 ## Compilazione automatica
 
-Il modello `build/android-beta.yml` funziona come workflow nel percorso `.github/workflows/android-beta.yml`. I trigger sono un push su un ramo `pro-2.0-*` o un avvio manuale dalla scheda Actions, se disponibile. Il workflow esegue il controllo del progetto, usa JDK 17 e gli strumenti Android 36 e genera due artefatti distinti.
+Il workflow di prova è disponibile in `.github/workflows/android-beta.yml`. I trigger sono un push su un ramo `pro-2.0-*` o un avvio manuale dalla scheda Actions, se disponibile. Il workflow esegue il controllo del progetto, usa JDK 17 e gli strumenti Android 36 e genera due artefatti distinti.
 
 - `Ultimo-Turno-2.0.0-beta` contiene un APK con firma di prova temporanea. Ogni esecuzione crea una chiave diversa. Prima di rimuovere una beta precedente, conservare i progressi mediante la funzione di trasferimento del profilo.
 - `Ultimo-Turno-2.0.0-online-unsigned` contiene il bundle da firmare in privato con la chiave di caricamento. La validazione automatica verifica il contenuto del bundle prima della firma.

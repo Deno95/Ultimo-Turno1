@@ -4,6 +4,9 @@ name: Ultimo Turno 2.0 Android
   push:
     branches:
       - 'pro-2.0-*'
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
   workflow_dispatch:
     inputs:
       relay_url:
@@ -104,6 +107,7 @@ jobs:
           python -m pip install -r relay/requirements.txt
           node tests/worlds.cjs --all-pairs
           node tests/graphics.cjs
+          node tests/ui-beta.cjs
           node tests/direction.cjs
           node tests/characters.cjs
           node --test tests/profile.test.cjs tests/profile-campaign.test.cjs
@@ -124,7 +128,7 @@ jobs:
       - name: Prova la beta in un browser con WebGL
         run: |
           python -m pip install playwright pillow
-          python tests/play-beta.py
+          python tests/play-beta.py --coop
       - uses: actions/upload-artifact@v4
         if: always()
         with:

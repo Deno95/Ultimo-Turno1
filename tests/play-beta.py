@@ -306,6 +306,34 @@ def paired_play(browser, origin):
         print("Il soccorso non è intervenuto nella finestra osservata. Cattura facoltativa omessa.")
 
 
+def feature_banner(browser, origin):
+    """Render the store title with the same type and artwork as the app."""
+    page = browser.new_page(viewport={"width": 1024, "height": 500}, device_scale_factor=1)
+    try:
+        page.goto(origin+"/THREE-LICENSE.txt")
+        page.set_content("""<!doctype html><html lang="it"><meta charset="utf-8">
+        <style>
+        @font-face { font-family: Turno; src: url('/ui-fonts/BarlowCondensed-Bold.ttf'); }
+        body { margin:0; background:#0a0c10; overflow:hidden; }
+        section { width:1024px;height:500px;position:relative;isolation:isolate;
+           background:linear-gradient(100deg,#090b10 0%, #090b10dc 35%,#25040538 87%),
+           url('/ui-media/albanian-flag.webp') center 43%/cover; }
+        .stage { position:absolute;inset:0;background:linear-gradient(0deg,#0d050793,transparent 55%);
+           z-index:-1; }
+        img { position:absolute;width:670px;left:467px;top:-35px;
+           filter:drop-shadow(3px 4px 19px #160206b8); }
+        h1{ position:absolute;top:78px;left:108px;transform:skewX(-6deg);
+          margin:0;font:normal 170px/.87 Turno,sans-serif;letter-spacing:-2px;color:#f8f6f0;}
+        strong{display:block;color:#ff3b42;font-weight:normal}
+        </style>
+        <section><div class="stage"></div><img src="/ui-media/hero-skanderbeg.webp" alt="">
+        <h1>ULTIMO<strong>TURNO</strong></h1></section></html>""")
+        page.evaluate("document.fonts.ready.then(()=>document.images[0].decode())")
+        page.screenshot(path=str(OUTPUT / "grafica-1024-500.png"))
+    finally:
+        page.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--coop", action="store_true", help="Prova anche due client con bridge LAN locale")
@@ -314,6 +342,7 @@ def main():
     with serve() as origin, sync_playwright() as pw:
         browser = launch(pw)
         try:
+            feature_banner(browser, origin)
             first_play(browser, origin)
             later_levels(browser, origin)
             if opts.coop:
