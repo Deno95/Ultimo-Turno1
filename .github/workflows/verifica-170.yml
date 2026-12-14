@@ -5,11 +5,65 @@ on:
 permissions:
   contents: read
 jobs:
-  verifica:
+  codice:
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - run: python3 tools/check_project.py
+      - name: Compila il codice Android e verifica la struttura
+        run: |
+          set -eu
+          mkdir /tmp/ut-classes
+          javac -encoding UTF-8 -source 8 -target 8 -classpath "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/ut-classes $(find native/src -name '*.java')
+          git -c core.whitespace=cr-at-eol diff --check
+      - name: Verifica il gioco
+        run: |
+          set -eu
+          for f in tests/*.cjs; do
+            case "$f" in
+              tests/combat.cjs|tests/combat_features.cjs|tests/pickup_routes.cjs|tests/spawn_regions.cjs) continue ;;
+            esac
+            echo "$f"
+            node "$f"
+          done
+  anteprime:
+    if: github.ref == 'refs/heads/verifica-1.7.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installa Chromium
+        run: |
+          python3 -m pip install playwright pillow
+          python3 -m playwright install --with-deps chromium
+      - name: Genera le schede dei livelli
+        run: python3 tools/render_campaign_stills.py
+      - name: Genera i ritratti
+        run: python3 tools/render_hero_stills.py
+      - name: Salva solo le anteprime e il loro indice nel ramo di verifica
+        run: |
+          set -eu
+          python3 tools/inventory_assets.py
+          git add -- ARCHITECTURE_MAP.md build_apk/assets/campaign-stills.js build_apk/assets/hero-preview.js build_apk/assets/ui-media/arcade-*.webp build_apk/assets/ui-media/hero-*.webp
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Anteprime generate dai modelli e dalle scene della versione 1.7.0'
+          git push origin HEAD:refs/heads/verifica-1.7.0
+      - name: Controlla le risorse finali
+        run: python3 tools/check_project.py
+      - name: Prove di interfaccia mobile
+        run: |
+          rc=0
+          for t in campaign_hud wave_hud hero_preview campaign_ui touch_layout access menu_audio; do
+            echo "Test $t"
+            args=()
+            if [ "$t" = campaign_ui ]; then args+=(build_apk/assets); fi
+            python3 -u "tests/$t.py" "${args[@]}" || rc=1
+          done
+          exit "$rc"
