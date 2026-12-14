@@ -1,0 +1,15 @@
+name: Controlli interfaccia 1.7
+on:
+  push:
+    branches: [verifica-1.7.0]
+permissions:
+  contents: read
+jobs:
+  verifica:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/check_project.py
