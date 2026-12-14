@@ -1,12 +1,12 @@
 # Ultimo Turno
 
-Gioco Android in WebView con Three.js. La base di lavoro è **1.8.0** (codice 17). Le varianti standard, Test e Cloud restano offline. Le [varianti Online e Co-op](build/COOP.md) includono la campagna per due giocatori. La [mappa delle risorse](ARCHITECTURE_MAP.md) elenca moduli e contenuti locali.
+Gioco Android in WebView con Three.js. Questo ramo contiene la **2.0.0 beta**, codice 18, con target Android 16 (API 36). L’APK di collaudo si installa separatamente con identificativo `it.atelier.ultimoturno.online.beta`. Per la distribuzione il pacchetto principale resta `it.atelier.ultimoturno.online`. [Istruzioni Android](build/COMPILAZIONE.md) · [Registro delle prove](docs/PROVE.md)
 
 ## Prologhi di campagna
 
-Prima dei livelli 1, 4, 7 e 10 il gioco presenta una breve scena 3D. A Casa Edo Ramo vede Idramo in diretta dal Parlamento. Sulla Nave, in Compagnia e in Parlamento entra in scena l’eroe selezionato. La scelta del personaggio per la partita resta invariata.
+All’inizio della campagna il giocatore può muoversi in soggiorno mentre continua il notiziario. La porta e il campanello indicano dove guardare. **Salta TV** chiude il dialogo. In coppia la simulazione mantiene la stessa partenza per entrambi. I livelli 4, 7 e 10 conservano i prologhi di Nave, Compagnia e Parlamento.
 
-**Salta** o il tasto Indietro portano al livello. In co-op ciascuno può saltare la propria scena e la partita comincia quando entrambi sono pronti. **Riprova** riparte direttamente dal gioco. Per rivedere il prologo basta scegliere di nuovo il primo livello del mondo. Il Training resta immediato.
+Nei prologhi separati ciascuno può saltare la propria scena. **Riprova** riparte direttamente dal gioco. Dopo l’uscita dal livello 13 il televisore chiude la storia. A campagna completata l’epilogo si rivede da **Scegli livello**.
 
 Le nove battute locali in `build_apk/assets/audio-story/` seguono il volume Voci. In Impostazioni si possono attivare i sottotitoli di entrambi gli interlocutori. Se le voci sono mute o una battuta non è disponibile il gioco ne mostra il testo. L’MP3 originale resta privato, fuori dal repository. Lo script facoltativo `tools/prepare_story_audio.py` serve solo per ripetere il montaggio a partire dall’originale.
 
@@ -18,6 +18,8 @@ Spingi il joystick fino al bordo per correre. La barra sopra il joystick misura 
 
 In **Personaggio** puoi vedere gli eroi prima dello sblocco. Con qualità bassa viene mostrato un ritratto statico. In armeria puoi confrontare le opzioni e leggere quanti Lek mancano. In **Impostazioni** puoi personalizzare i comandi e regolare separatamente musica, voci, effetti e ambiente. Puoi anche regolare le scosse, disattivare la Bullet Cam in singolo e usare sottotitoli e indicazioni direzionali.
 
+In **Impostazioni** puoi trasferire un profilo fra due installazioni 2.0. Conserva il codice in privato. La beta ha un archivio separato e parte con un profilo nuovo. Il formato precedente viene migrato all’aggiornamento della stessa app con firma compatibile.
+
 In co-op copia il codice stanza o usa il pannello di condivisione Android. La schermata di caricamento mostra lo stato dei due telefoni. Se il compagno cade, segui la freccia, controlla il piano e avvicinati senza ostacoli finché la barra **offrendo RAKI** è piena.
 
 ## Suono e movimento
@@ -28,7 +30,7 @@ Il menu usa un adattamento a corde pizzicate di *Arnaout, The Albanian Dance*. L
 
 I quattro fendenti collegano appoggio del piede, rotazione del bacino e delle spalle e recupero. Una scia breve segue la lama, azzurra in condizioni normali e ambrata durante il bonus. Simulazione e animazione usano lo stesso arco. La durata resta di 0,82 secondi per colpo.
 
-Apri **Personaggio → Skanderbeg** e conferma la spesa di **7.000.000 Lek**. Il gioco scala il costo una volta e conserva lo sblocco sul dispositivo. Puoi usarlo in Training, in Arcade e in co-op. Per la co-op scegli il personaggio prima di entrare nella stanza e installa la stessa versione su entrambi i telefoni. Quattro archi al mirino indicano il colpo successivo. Nelle impostazioni puoi attivare un breve impulso quando l’onda è pronta.
+In **Personaggio → Skanderbeg** puoi provarlo 45 secondi con un profilo temporaneo. All’uscita ritrovi il personaggio selezionato e il saldo precedente. Apri **Personaggio → Skanderbeg** e conferma la spesa di **7.000.000 Lek**. Il gioco scala il costo una volta e conserva lo sblocco sul dispositivo. Puoi usarlo in Training, in Arcade e in co-op. Per la co-op scegli il personaggio prima di entrare nella stanza e installa la stessa versione su entrambi i telefoni. Quattro archi al mirino indicano il colpo successivo. Nelle impostazioni puoi attivare un breve impulso quando l’onda è pronta.
 
 Tocca **Attacca** per un fendente o tieni premuto per ripetere il ciclo. Il primo colpo scende a sinistra, il secondo a destra, il terzo attraversa il centro da sinistra a destra. Quando il pulsante indica **ONDA · 15 m**, il quarto fendente scende in diagonale e lancia un’onda d’urto nella direzione dello sguardo. Poi la sequenza riparte dal primo.
 
@@ -40,11 +42,13 @@ Ogni 60 secondi la spada si infiamma per 15 secondi al posto del lanciagranate. 
 
 Apri il progetto in una sessione cloud collegata al repository. Indica il ramo e la modifica desiderata. Le [regole operative](AGENTS.md), la [mappa dei moduli](ARCHITECTURE_MAP.md) e le [specifiche recuperate](SPEC_MASTER.md) raccolgono il contesto di sviluppo.
 
-Per ottenere un APK su richiesta usa **Actions → APK Android Cloud → Run workflow** e segui la [guida per Android](build/COMPILAZIONE.md). L'app Cloud è separata dalle installazioni precedenti. In assenza di una chiave dedicata stabile, le build Cloud successive richiedono reinstallazione e perdono i salvataggi Cloud. Le chiavi del PC restano esterne.
+Il workflow **Ultimo Turno 2.0 Android** esegue i test, compila un APK di prova e produce un AAB da firmare in privato. Le build in prova usano una chiave temporanea. Prima di reinstallare una beta, esporta il profilo. La variante principale usa la chiave di distribuzione gestita per l’app.
 
 ## Giocare da due reti diverse
 
-Installa la stessa versione **Online** sui due telefoni. Il relay è già configurato. Apri **Co-op → Internet**, scegli il livello e crea una stanza. L’altra persona sceglie **Entra con codice** e inserisce le otto cifre. Con **Wi-Fi locale** serve anche l’IP mostrato da chi ospita. Per configurare un altro server vedi la [guida Android](build/COOP.md).
+Installa la stessa versione **2.0** sui due telefoni. Il relay è già configurato. Apri **Gioca in due → Internet**, scegli il livello e crea una stanza. L’altra persona sceglie **Entra con codice** e inserisce le otto cifre. Con **Wi-Fi locale** serve anche l’IP mostrato da chi ospita. Per configurare un altro server vedi la [guida Android](build/COOP.md).
+
+Il **rientro entro 30 secondi** richiede il [servizio 2.0](relay/README.md) su Internet e la sessione ancora attiva sul telefono che ospita. Il servizio precedente consente di iniziare una partita tra due beta. Dopo una caduta occorre creare una nuova stanza. La rete locale usa la connessione diretta.
 
 ## Come orientarsi
 
@@ -173,7 +177,7 @@ Nell’Emiciclo, anche in Training, la bandiera sopra KUVENDI si fora nei punti 
 
 Nella finale compaiono insieme Idramo e Saliveriscia. Ognuno ha una barra vita. Per completare la campagna bisogna sconfiggerli entrambi e raggiungere l’uscita.
 
-La [campagna co-op](SPEC_COOP.md) attraversa tutti e quattro i mondi con il 20% di zombie regolari in più e il 20% di salute in più per ogni boss. I progressi si salvano su entrambi i telefoni. Il livello 13 richiede 96 eliminazioni, la sconfitta di entrambi i boss e l’arrivo di entrambi i giocatori all’uscita.
+La [campagna co-op](SPEC_COOP.md) attraversa tutti e quattro i mondi con il 20% di zombie regolari in più e il 20% di salute in più per ogni boss. I progressi si salvano su entrambi i telefoni. Il livello 13 richiede 96 eliminazioni nella variante A o 58 nella variante B, la sconfitta di entrambi i boss e l’arrivo di entrambi i giocatori all’uscita.
 
 In co-op, chi soccorre il compagno vede la barra verde **offrendo RAKI**. Restare entro due metri sullo stesso piano, senza ostacoli, per due secondi. Se il soccorso si interrompe la barra scompare e riparte da zero al prossimo avvicinamento.
 
