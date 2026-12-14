@@ -13,3 +13,87 @@ body[data-story] #levelLoading{display:none}
 #storyDialogue{position:absolute;z-index:1;left:50%;bottom:max(calc(var(--matte) + 4px),calc(var(--cutB) + 6px));transform:translateX(-50%);padding:5px 16px 7px;text-align:center;width:max-content;max-width:min(84%,900px);background:#08090de0;border-radius:3px;pointer-events:none;color:#fff;font:600 clamp(14px,3.7vmin,25px)/1.21 'Segoe UI',sans-serif;text-shadow:0 1px 3px #000}
 #storyName{display:block;color:#ffbb83;text-transform:uppercase;font:700 .90em/1.16 'Barlow Condensed',sans-serif;letter-spacing:.09em;margin-bottom:2px}
 #storyDialogue.answer #storyName{color:#8ed6ff}
+
+/* The first broadcast belongs to the HUD, so pausing or leaving also hides it. */
+#liveCaption {
+ position:absolute;left:50%;bottom:clamp(62px,17vh,158px);transform:translateX(-50%);
+ z-index:6;pointer-events:none;max-width:min(39vw,540px);width:max-content;
+ background:#080d17e8;color:#fff4e7;text-align:center;padding:6px 12px;
+ border-bottom:2px solid #78dbf3;border-radius:4px;
+ font:600 clamp(13px,3.2vmin,19px)/1.23 sans-serif;
+}
+#bossSpeech:not([hidden]) ~ #liveCaption,#pickupMessage:not([hidden]) ~ #liveCaption {visibility:hidden}
+#liveSkip,#turnoEnding .endingSkip {
+ position:absolute;pointer-events:auto;z-index:7;color:white;
+ border:1px solid #fff4;border-radius:6px;padding:0 14px;min-height:44px;
+ font:700 clamp(15px,3.8vmin,22px)/1 'Barlow Condensed',sans-serif;
+ background:#0a1119cb;letter-spacing:.035em;text-transform:uppercase;
+}
+#liveSkip {top:clamp(53px,14vmin,98px);right:clamp(12px,2.4vw,36px)}
+body.lefty #liveSkip {left:clamp(12px,2.4vw,36px);right:auto}
+#turnoEnding .endingSkip {right:max(var(--cutR),14px);top:max(var(--cutT),8px)}
+#liveSkip:active,#turnoEnding .endingSkip:active {background:#a11d26}
+#turnoEnding {
+ position:fixed;inset:0;isolation:isolate;overflow:hidden;touch-action:none;z-index:2010;
+ display:grid;place-items:center;pointer-events:auto;background:#0b0b0e;
+ color:white;font:700 clamp(16px,4vmin,30px)/1.1 'Barlow Condensed',sans-serif;
+}
+#turnoEnding .endingRoom {
+ position:absolute;inset:0;background:
+ radial-gradient(ellipse at 50% 43%,#8bcaff5c 0%,transparent 50%),
+ radial-gradient(ellipse at 10% 66%,#d89a4e4f,transparent 30%),
+ linear-gradient(to bottom,#110f13,#241d1c 78%,#110f13 79%,#080609);
+ display:grid;place-items:center;animation:endingReveal 7.6s cubic-bezier(.15,.55,.42,1) both;
+}
+#turnoEnding .endingRoom::before,#turnoEnding .endingRoom::after {
+ content:"";position:absolute;top:-2%;bottom:18%;width:17%;left:0;
+ background:repeating-linear-gradient(86deg,#08060c8a,transparent 2.2vw,#090712c7 3.2vw);
+}
+#turnoEnding .endingRoom::after {left:auto;right:0;transform:scaleX(-1)}
+#turnoEnding .endingTV {
+ position:absolute;top:43%;transform:translateY(-50%);z-index:1;aspect-ratio:16/9;
+ width:min(80vw,105vh);padding:.8vmin .8vmin 1.5vmin;background:#090c12;
+ border:.24vmin solid #313741;border-radius:.9vmin;box-shadow:0 2vmin 3vmin #03040680,0 0 6vmin #79b4d03a;
+}
+#turnoEnding .endingTV::before {
+ content:"";position:absolute;left:49%;bottom:.48vmin;width:1.6vmin;height:.28vmin;background:#f84435;
+ box-shadow:0 0 8px #f84435;
+}
+#turnoEnding .endingScreen {
+ position:relative;width:100%;height:100%;overflow:hidden;
+ background:linear-gradient(180deg,#07122277 0%,transparent 30%,#061a3380 76%),url(ui-media/arcade-10.webp) center 38% / cover;
+}
+#turnoEnding .endingScreen::after {
+ content:"";pointer-events:none;position:absolute;inset:0;
+ background:repeating-linear-gradient(#05214612 0,#05214612 1px,transparent 1px,transparent 3px);
+}
+#turnoEnding .endingChannel {
+ display:flex;align-items:center;gap:.35em;position:absolute;top:5%;left:4%;
+ text-shadow:0 2px 6px #030711;font-size:min(3.9vmin,3.4vw);letter-spacing:.04em;
+}
+#turnoEnding .endingChannel span,#turnoEnding .endingLower span {
+ display:block;background:#b92332;padding:.15em .38em;text-shadow:none;
+}
+#turnoEnding .endingLower {
+ position:absolute;bottom:6%;left:4%;right:4%;background:#081627ed;
+ border-bottom:3px solid #ea3a4b;padding:.34em .6em .47em;
+ font-size:min(4.7vh,4vw);text-align:left;
+}
+#turnoEnding .endingLower span {
+ position:absolute;bottom:100%;left:0;font-size:.61em;letter-spacing:.065em;
+}
+#turnoEnding .endingLower strong {font-size:1.14em}
+#turnoEnding .endingLower p {font:500 .68em/1.26 sans-serif;color:#d4eadd;margin:.29em 0 0}
+#turnoEnding .endingCabinet {
+ width:min(91vw,128vh);height:16%;position:absolute;top:73.7%;border-top:1.4vmin solid #563426;
+ background:repeating-linear-gradient(to right,#281815 0%,#36201c 32.5%,#190e11 32.9%,#190e11 33.3%);
+ box-shadow:0 0 8vmin #040509;
+}
+#turnoEnding .endingFoot {
+ position:absolute;bottom:0;left:0;right:0;display:flex;align-items:center;justify-content:center;
+ gap:.25em 1em;flex-wrap:wrap;padding:6vh 3vw max(5vh,var(--cutB));text-align:center;
+ background:linear-gradient(transparent,#07080cdf 44%);letter-spacing:.03em;
+}
+#turnoEnding .endingFoot span {color:#ffd291}
+@keyframes endingReveal {from {opacity:0;transform:scale(1.09)} 12% {opacity:1} to {opacity:1;transform:scale(1)}}
+@media (prefers-reduced-motion:reduce) {#turnoEnding .endingRoom {animation:none}}

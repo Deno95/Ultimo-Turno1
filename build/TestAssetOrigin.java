@@ -17,8 +17,9 @@ public final class TestAssetOrigin {
             if (!name.equals(AssetOrigin.assetPath(origin + "/assets/" + name + "?v=1"))) throw new AssertionError(name);
         }
         if (!"font/ttf".equals(AssetOrigin.mime(accepted[3])) || !"image/webp".equals(AssetOrigin.mime(accepted[2]))
+            || !"video/mp4".equals(AssetOrigin.mime("ui-media/intro.mp4"))
             || !"text/css".equals(AssetOrigin.mime("ui.css")) || !"application/javascript".equals(AssetOrigin.mime("actors.js")))
             throw new AssertionError("MIME");
-        System.out.println("OK · 16 rejected URLs, four permitted paths, four MIME checks");
+        System.out.println("OK · 16 rejected URLs, four permitted paths, five MIME checks");
     }
 }

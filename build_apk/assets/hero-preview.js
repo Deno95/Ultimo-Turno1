@@ -1,8 +1,8 @@
 /* One turntable on the menu's existing WebGL canvas. No world, player, combat or economy state. */
 (function(host){
  'use strict';
- // Set by tools/render_hero_stills.py when the four WebP files are packaged.
- const preRendered=true;
+ // Existing baked portraits are valid for these two unchanged costumes only.
+ const bakedLooks=new Set(['edo','skanderbeg']);
  let current=null;
  function studio(T){
   const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.1,18);
@@ -103,7 +103,7 @@
   function show(h){
    const look=h&&looks.find(v=>v.id===h.id);
    if(!look)return;
-   const low=quality.low;
+   const low=quality.low,preRendered=bakedLooks.has(h.id);
    panel.classList.add('showingHero');
    box.hidden=false;box.dataset.hero=h.id;
    if(selected!==h.id)delete box.dataset.frozen;

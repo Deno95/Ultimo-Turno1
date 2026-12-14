@@ -27,7 +27,7 @@
  // properties reaching the UI. -1 is the only encoding for an endless reserve.
  const numbers=('level total kills personalKills mateKills wave waves score alive remaining ammo mateAmmo capacity '+
   'specialAmmo reserve revive mateRevive reloadDuration akKills overdrive overdriveIn finiteAmmo ammoBoxes '+
-  'pickupSerial pickupGain hpPacks shotgunPacks bossHp bossMaxHp bossPhase rivalHp rivalMaxHp exitDistance sectorHalf').split(' ');
+  'pickupSerial pickupGain hpPacks shotgunPacks bossHp bossMaxHp bossPhase rivalHp rivalMaxHp exitDistance sectorHalf rescues mateRescues').split(' ');
  const flags='akUnlocked crossing waitingMate exitRequired bossFalling bossCharging rivalFalling rivalCharging'.split(' ');
  const labels='zoneName objective sector lastPickup bossName bossId rivalName rivalId'.split(' ');
  const reserve=n=>n===Infinity?-1:n;
@@ -41,7 +41,7 @@
    })};
  }
  const labelOK=v=>typeof v==='string'&&v.length<=120&&!/[\x00-\x1f]/.test(v);
- function validStatus(s,level=s?.n?.[0]){
+ function validStatus(s,level=s?.n?.[0],variant=host.ArcCombat.variant){
   if(!s||!packet(s.n,numbers.length)||!packet(s.f,flags.length)||!s.f.every(i=>i===0||i===1)||
    !Array.isArray(s.l)||s.l.length!==labels.length+1||!s.l.every(labelOK)||
    !(s.d===null||packet(s.d,3)&&s.d.every(n=>Math.abs(n)<64))||
@@ -49,9 +49,9 @@
    !Array.isArray(s.m)||!s.m.length||s.m.length>arms.length)return false;
   const n=s.n;
   if(!Number.isInteger(level)||level<1||level>host.ArcCombat.levels.length||n[0]!==level||
-   n[1]!==host.ArcCombat.coopQuota(level)||n[2]>n[1]||n[3]+n[4]!==n[2]||
+   n[1]!==host.ArcCombat.coopQuota(level,variant)||n[2]>n[1]||n[3]+n[4]!==n[2]||
    !n.every((x,i)=>x>=0||numbers[i]==='reserve'&&x===-1))return false;
-  for(const name of ['kills','personalKills','mateKills','wave','waves','score','alive','remaining','ammo','mateAmmo']){
+  for(const name of ['kills','personalKills','mateKills','wave','waves','score','alive','remaining','ammo','mateAmmo','rescues','mateRescues']){
    if(!Number.isInteger(n[numbers.indexOf(name)]))return false;
   }
   for(const name of ['revive','mateRevive'])if(n[numbers.indexOf(name)]>1)return false;
@@ -86,7 +86,7 @@
   else if(!t||t.x!==d[0]||t.y!==d[1]||t.z!==d[2])view.destination={x:d[0],y:d[1],z:d[2]};
  }
  const emptyInput=()=>({x:0,y:0,sprint:false,joystickEdge:false,fire:false,roll:false,reload:false});
- function create({scene,world,player,mateLook,host:authority,seed,level=1,link,effect,playZombieVoice,releaseZombieVoice,getPlayerBody,onChange,onFinish}){
+ function create({scene,world,player,mateLook,host:authority,seed,level=1,variant=host.ArcCombat.variant,openingDelay=0,link,effect,playZombieVoice,releaseZombieVoice,getPlayerBody,onChange,onFinish}){
   const origin=world.spawn,other=host.ArcActors.create(mateLook,false);
   const partner={...origin,sword:!!mateLook.sword,hp:100,maxHp:100,invulnerable:false,vx:0,vz:0,vy:0,speed:0,heroBonus:mateLook.bonus};
   player.hp=player.maxHp=100;player.invulnerable=false;
@@ -107,9 +107,9 @@
    data.aidDistance=Math.hypot(dx,b.y-a.y,dz);
    data.aidStatus=host.ArcCombat.reviveStatus(world,a,b,aidFrom,aidTo);
   }
-  const total=host.ArcCombat.coopQuota(level);
+  const total=host.ArcCombat.coopQuota(level,variant);
   const view={mode:'coop',level,weapon:'pistol',weapons:['pistol'],capacity:12,ammo:12,reserve:Infinity,points:0,
-   score:0,kills:0,personalKills:0,mateKills:0,total,remaining:total,wave:1,hp:100,maxHp:100,mateHp:100,mateName:mateLook.name,
+   score:0,kills:0,personalKills:0,mateKills:0,rescues:0,mateRescues:0,total,remaining:total,wave:1,hp:100,maxHp:100,mateHp:100,mateName:mateLook.name,
    revive:0,mateRevive:0,down:false,mateDown:false,armor:0,specialAmmo:0,overdrive:0,adrenaline:0,
    bossHp:0,bossMaxHp:0,bossPhase:1,zoneName:'',crossing:false,sectorHalf:null,reloadProgress:-1};
   Object.assign(view,{sword:!!player.sword,mateWeapon:first,slash:3,slashProgress:-1,slashYaw:0,flaming:false,
@@ -142,12 +142,15 @@
    }
    effect(type,data);
   }
-  if(authority)game=host.ArcCombat.create({scene,world,player,partner,mode:'coop',level,
+  if(authority)game=host.ArcCombat.create({scene,world,player,partner,mode:'coop',level,variant,openingDelay,
    ambushSeed:seed,playZombieVoice,getPlayerBody,getPartnerBody:()=>other.contactBody(),effect:actorEffect,onChange,
    onFinish(won,s){
-    if(!ended){ended=true;onFinish(won,{kills:s.kills,score:s.score,level,mode:'coop'})}
+    if(ended)return;
+    ended=true;
+    const {kills,score,personalKills,mateKills,rescues,mateRescues}=s;
+    onFinish(won,{kills,score,level,mode:'coop',personalKills,mateKills,rescues,mateRescues});
    }});
-  else replica=host.UTReplica.create({scene,world,player,level,mateSword:partner.sword,effect:actorEffect,playZombieVoice,releaseZombieVoice});
+  else replica=host.UTReplica.create({scene,world,player,level,variant,mateSword:partner.sword,effect:actorEffect,playZombieVoice,releaseZombieVoice});
   const foot=(x,z,y)=>world.footHeight(x,z,y);
   const listener={x:0,y:0,z:0};
   // Blend between 20 Hz poses, never advancing past the next expected snapshot.
@@ -196,8 +199,8 @@
    a.vx=b.vx;a.vz=b.vz;a.speed=b.speed;a.hp=b.hp;a.vy=b.vy;
    a.currentFloorIndex=world.floorIndexAt(a.y);
   }
-  function frame(packet){
-   if(authority||!active||!packet||!poseValid(packet.a)||!poseValid(packet.b)||!validStatus(packet.s,level))return false;
+  function frame(packet,snap=false){
+   if(authority||!active||!packet||!poseValid(packet.a)||!poseValid(packet.b)||!validStatus(packet.s,level,variant))return false;
    const {a,b,s}=packet;
    if(!matches(a,s.w[1],partner.sword)||!matches(b,s.w[0],player.sword)||
       s.n[3]<previousKills||s.n[4]<previousMateKills||!replica.apply(packet.entities))return false;
@@ -206,7 +209,7 @@
    view.slash=b[15];view.slashProgress=b[16];view.slashYaw=b[12];view.flaming=!!b[17];
    view.mateSlash=a[15];view.mateSlashProgress=a[16];view.mateSlashYaw=a[12];view.mateFlaming=!!a[17];
    acceptPose(sourcePose,b);acceptPose(allyPose,a);
-   if(!gotFrame){smooth(player,sourcePose,1);smooth(partner,allyPose,1);gotFrame=true}
+   if(!gotFrame||snap){smooth(player,sourcePose,1);smooth(partner,allyPose,1);gotFrame=true}
    player.hp=b[6];partner.hp=a[6];
    aimYaw=a[12];aimPitch=a[13];allyRoll=a[8];allyReload=a[7];
    movement.rollProgress=b[8];movement.rolling=b[8]>0;movement.rollYaw=b[3];
@@ -230,7 +233,7 @@
   function guestStep(dt,controls,yaw,pitch,point){
    age+=dt;
    requestedRoll=requestedRoll||controls.roll;controls.roll=false;
-   tap=tap||controls.fire||!!(player.sword&&controls.swordTap);controls.swordTap=false;
+   tap=tap||controls.fire||!!controls.attackTap;controls.attackTap=false;
    if(due(dt)){
     const sent=link.sendInput([scale(controls.x||0),scale(controls.y||0),scale(short(yaw)),scale(pitch),+!!controls.sprint,+!!controls.joystickEdge,
      +!!tap,+!!requestedRoll,+!!requestedReload,scale(point.x),scale(point.y),scale(point.z),request]);
@@ -273,15 +276,19 @@
   function update(dt){
    game.update(dt);
    if(!active||ended||!due(dt))return;
+   link.sendFrame(snapshot());
+  }
+  function snapshot(){
+   if(!game||!active||ended)return null;
    const s=game.partnerState();allyReload=s.reloadProgress;
-   link.sendFrame({
+   return {
     a:pose(player,game.motion,game.reloadProgress,selfYaw,selfPitch,game.slash,game.slashProgress,game.slashYaw,game.flaming),
     b:pose(partner,game.mateMotion,s.reloadProgress,aimYaw,aimPitch,game.mateSlash,game.mateSlashProgress,game.mateSlashYaw,game.mateFlaming),
     s:pack(s),
-    entities:host.UTReplica.snapshot(game,world)});
+    entities:host.UTReplica.snapshot(game,world)};
   }
   return {
-   guest:!authority,partner,input,frame,hostStep,guestStep,update,guideRescue,
+   guest:!authority,partner,input,frame,hostStep,guestStep,update,guideRescue,snapshot,
    reset(){request=0;fireEdge=false;lastInput=-1;Object.assign(remote,emptyInput());requestedReload=requestedRoll=tap=false;sendClock=0},
    prepareStage(ms){return (game||replica).prepareStage(ms)},
    state(){if(!game)return {...view};const s=game.state();s.mateName=mateLook.name;return s},

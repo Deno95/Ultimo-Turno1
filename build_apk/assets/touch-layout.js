@@ -5,7 +5,7 @@
  const key='turno.touchLayout',defaults={large:false,moveX:0,moveY:0,actX:0,actY:0};
  const prefs={...defaults};
  try{
-  const saved=JSON.parse(localStorage.getItem(key));
+  const saved=window.UTProfile.read(key,null);
   if(saved){
    prefs.large=saved.large===true;
    for(const k of ['moveX','moveY','actX','actY'])
@@ -31,6 +31,9 @@
   if(!w||!h)return;
   const lefty=document.body.classList.contains('lefty');
   const stacked=h>w,short=h<=330,large=prefs.large;
+  hud.classList.toggle('touchStacked',stacked);
+  hud.classList.toggle('touchCompact',!stacked&&(w<680||w<780&&large));
+  hud.classList.toggle('touchLarge',large);
   const stepX=clamp(w*.013,6,18),stepY=clamp(h*.035,8,24);
   const reach=w/2-(stacked?8:w<490?12:28);
   const base=short?97:clamp(h*.23,112,165);
@@ -39,14 +42,14 @@
   const edge=short?12:clamp(h*.054,17,62);
   const low=Math.max(42,h-vitals.offsetTop+6);
   const gutter=Math.max(0,(w-vitals.offsetWidth)/2-8);
-  hud.classList.toggle('touchStacked',stacked);
-  hud.classList.toggle('touchCompact',!stacked&&w<620);
-  hud.classList.toggle('touchLarge',large);
   px(joy,'width',stick);px(joy,'height',stick);
   px(fire,'width',hit);px(fire,'height',hit);
   const rollW=roll.offsetWidth,rollH=roll.offsetHeight;
   const pad=clamp(clamp(w*.043,17,84)+stepX*prefs.moveX,9,reach-stick-(stacked?0:rollW+4));
   const right=clamp(clamp(w*.037,15,80)+stepX*prefs.actX,9,reach-actions.offsetWidth);
+  const clearWidth=w-2*Math.max(pad+stick+(stacked?0:rollW+4),right+actions.offsetWidth)-14;
+  const width=Math.round(Math.max(108,clearWidth))+'px';
+  if(hud.style.getPropertyValue('--free-width')!==width)hud.style.setProperty('--free-width',width);
   const maxHeight=h-Math.min(95,h*.30);
   const moveFloor=pad+stick>gutter||stacked?low:9;
   const jy=clamp(edge+stepY*prefs.moveY,moveFloor,maxHeight-stick-(stacked?rollH+12:0));
@@ -114,7 +117,7 @@
     preview.style.setProperty('--'+k,val);
    }
    if(save){
-    try{localStorage.setItem(key,JSON.stringify(prefs))}catch(_){}
+    window.UTProfile.write(key,prefs);
     arrange();
    }
   }

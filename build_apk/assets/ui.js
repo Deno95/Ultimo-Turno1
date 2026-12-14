@@ -50,8 +50,8 @@
  const fmt=n=>window.ArcEconomy.format(Number(n)||0);
  const copy = o => ({...o});
  const limit = (v,lo,hi) => Math.min(hi,Math.max(lo,v));
- function read(key,fallback){try{const raw=localStorage.getItem('turno.'+key);return raw?JSON.parse(raw):fallback}catch(e){return fallback}}
- function write(key,val){try{localStorage.setItem('turno.'+key,JSON.stringify(val));return true}catch(e){return false}}
+ const read=(key,fallback)=>window.UTProfile.read('turno.'+key,fallback);
+ const write=(key,val)=>window.UTProfile.write('turno.'+key,val);
  const rawSettings=read('settings',{})||{};
  // Previous builds also saved 'high' after an unrelated sensitivity change.
  // Keep explicit low power choices. The new marker distinguishes manual high.
@@ -75,7 +75,7 @@
  const strikeCount=window.UTSword?.count??4,waveRange=(window.UTSword?.waveRange??15)+' m';
  const waveTip='Al quarto colpo, un fendente diagonale lancia un’onda d’urto fino a '+waveRange+'.';
  let buyFrom='heroes';
- const input={x:0,y:0,lookX:0,lookY:0,fire:false,swordTap:false,sprint:false,joystickEdge:false,roll:false}, keys=new Set();
+ const input={x:0,y:0,lookX:0,lookY:0,fire:false,attackTap:false,sprint:false,joystickEdge:false,roll:false}, keys=new Set();
  const rollTouch={id:null};
  const joyState={id:null,x:0,y:0}, drag={id:null,x:0,y:0}, fireTouch={id:null,x:0,y:0};
  let fireKey=false,armed=false,persistControls=false,bulletCam=false;
@@ -102,27 +102,88 @@
  // small queue so bursts of events do not hide each other.
  function banner(text){
   if(!text)return;
+  const passage=String(text).startsWith('Obiettivo:')||String(text).includes('Ascensore');
+  if(passage){
+   // The door opening and a weapon unlock can occur on the very same tick.
+   clearTimeout(bannerTimer);
+   bannerTimer=0;
+   bannerQueue.length=0;
+   text=text.replace('Obiettivo: ','').replace(' -> ',' · ');
+  }
   if(bannerQueue.length>=4)bannerQueue.shift();
   bannerQueue.push(String(text));if(!bannerTimer)nextBanner()
  }
  function nextBanner(){
   const n=$('banner'),text=bannerQueue.shift();
   if(!text||screen!=='play'&&screen!=='store'&&screen!=='pause'){n.hidden=true;bannerTimer=0;bannerQueue.length=0;return}
-  n.textContent=text;n.hidden=false;pulse(n,[{transform:'scale(1.12)',opacity:.4},{transform:'scale(1)',opacity:1}],220);
+  n.textContent=text;n.hidden=false;hideLesson();
+  pulse(n,[{transform:'scale(1.12)',opacity:.4},{transform:'scale(1)',opacity:1}],220);
   bannerTimer=setTimeout(()=>{bannerTimer=0;if(bannerQueue.length)nextBanner();else n.hidden=true},bannerQueue.length?1300:1900)
+ }
+ // Elapsed time only advances while the player has control. Gestures done
+ // early count too, so experienced players can play straight through.
+ const gestures=[
+  {id:'move',target:'joy',after:.5,until:7,text:'Muovi il joypad'},
+  {id:'look',target:'',after:8,until:16,text:'Trascina per guardare'},
+  {id:'roll',target:'rollBtn',after:18,until:25,text:'Tocca Rotola per schivare'},
+ ];
+ let lesson=null;
+ function hideLesson(){
+  if($('lesson').hidden)return;
+  $('lesson').hidden=true;
+  if(lesson?.target)$(lesson.target).classList.remove('teaching');
+  if(lesson)lesson.target='';
+ }
+ function finishLesson(){
+  hideLesson();
+  lesson=null;
+ }
+ function beginLesson(){
+  finishLesson();
+  const first=game.level===1&&game.mode!=='training'&&!read('guide',false);
+  if(!first&&!game.guide&&!game.trial)return;
+  if(first)write('guide',true);
+  lesson={elapsed:0,last:performance.now(),done:new Set(),target:''};
+ }
+ function gesture(id){
+  if(!lesson||lesson.done.has(id))return;
+  lesson.done.add(id);
+  if(lesson.current===id)hideLesson();
+ }
+ function updateLesson(){
+  if(!lesson)return;
+  const now=performance.now();
+  lesson.elapsed+=(now-lesson.last)/1000;
+  lesson.last=now;
+  const t=lesson.elapsed;
+  const trial=!!game.trial;
+  if(t>(trial?11:25)||game.crossing||game.bossHp>0){finishLesson();return}
+  if(bulletCam||armed||game.down||game.mateDown||!$('reconnect').hidden||
+     !$('banner').hidden||!$('overdrive').hidden){hideLesson();return}
+  const step=trial?{id:'combo',target:'fire',text:'Tieni premuto Attacca per 4 colpi'}:
+   gestures.find(s=>t>=s.after&&t<s.until&&!lesson.done.has(s.id));
+  if(!step){hideLesson();return}
+  if(!$('lesson').hidden&&lesson.current===step.id)return;
+  hideLesson();
+  lesson.current=step.id;
+  lesson.target=step.target;
+  if(step.target)$(step.target).classList.add('teaching');
+  textIf('lessonTip',step.text);
+  $('lesson').hidden=false;
  }
  function movement(){
   const right=Number(keys.has('KeyD')||keys.has('ArrowRight'))-Number(keys.has('KeyA')||keys.has('ArrowLeft'));
   const fwd=Number(keys.has('KeyW')||keys.has('ArrowUp'))-Number(keys.has('KeyS')||keys.has('ArrowDown'));
   const x=right+joyState.x,y=fwd+joyState.y,m=Math.max(1,Math.hypot(x,y));
   input.x=x/m;input.y=y/m;input.fire=fireKey||fireTouch.id!==null;
+  if(Math.abs(x)+Math.abs(y)>.15)gesture('move');
   // A little hysteresis prevents repeated toggles near the rim.
   input.joystickEdge=Math.hypot(joyState.x,joyState.y)>=(input.joystickEdge ? .84 : .9);
   input.sprint=keys.has('ShiftLeft')||keys.has('ShiftRight');
   $('fire').classList.toggle('held',input.fire)
  }
  function clearInput(){
-  rollTouch.id=null;input.roll=input.swordTap=false;
+  rollTouch.id=null;input.roll=input.attackTap=false;
   keys.clear();joyState.id=drag.id=fireTouch.id=null;joyState.x=joyState.y=input.lookX=input.lookY=0;fireKey=false;
   $('knob').style.transform='';movement()
  }
@@ -134,19 +195,27 @@
   $('hud').classList.toggle('bulletCam',active);
  }
  function setScreen(s){
+  if(s!=='play')hideLesson();
+  if(s==='play'&&screen!=='play'){
+   if(['pause','store','settings','touchLayout'].includes(screen)){
+    if(lesson)lesson.last=performance.now();
+   }else beginLesson();
+  }
   if(s!=='heroes'&&!(s==='heroOffer'&&buyFrom==='heroes'))window.UTHeroPreview?.hide();
   if(screen==='setup'&&s!=='setup')window.UTCampaign?.close();
   if(screen==='settings'&&s!=='settings')window.UTAccess?.stopPreview();
   if(screen!==s)clearInput();
   // The HUD itself is hidden during pause. Preserve the scene across its submenus.
   if(bulletCam&&s!=='play'&&s!=='pause'&&s!=='store'&&s!=='settings'&&s!=='privacy'&&s!=='touchLayout')setBulletCam(false);
-  if(s==='play'&&(screen==='home'||screen==='setup'||screen==='result'||screen==='loading')){
+  if(s==='play'&&['home','setup','result','loading','heroOffer','heroes'].includes(screen)){
    shownHp=100;seenPickup=0;
    game.revive=game.mateRevive=0;game.down=game.mateDown=false;
    game.bossHp=game.rivalHp=0;$('bossMeter').hidden=$('rivalMeter').hidden=true;
    $('duelGold').hidden=$('duelSilver').hidden=true;
+   const initial=game.trial||swordSelected()?'sword':'pistol';
    Object.assign(game,{hp:100,maxHp:100,stamina:6,sprinting:false,rollCooldown:0,kills:0,overdrive:0,lastPickup:null,pickupFood:null,pickupSerial:0,specialAmmo:0,akUnlocked:false,akKills:0,
-    weapons:[swordSelected()?'sword':'pistol'],weapon:swordSelected()?'sword':'pistol',flaming:false,overdriveIn:60,slash:strikeCount-1,slashProgress:-1});
+    crossing:false,exitRequired:false,waitingMate:false,sectorHalf:null,trialSeconds:game.trial?45:null,
+    weapons:[initial],weapon:initial,flaming:false,overdriveIn:60,slash:strikeCount-1,slashProgress:-1});
    const meter=$('healthMeter');meter.removeAttribute('data-condition');meter.setAttribute('aria-valuenow','100');
    $('hpBar').style.transform='scaleX(1)';$('hpTrail').style.transform='scaleX(1)';
   }
@@ -219,20 +288,21 @@
   },'coopSelect');
   apply.append(icon('check'))
  }
- const coopQuota=n=>window.ArcCombat?.coopQuota?.(n)??Math.round(totals[n-1]*1.2);
+ const coopQuota=(n,variant)=>window.ArcCombat?.coopQuota?.(n,variant)??Math.round(totals[n-1]*1.2);
  function coopRules(n){
   const rules=el('div','coopRules'),part=n-firstLevel[worldIndex(n)]+1;
   const elite=window.ArcCombat?.hasElite?.(n)??(part===2||part===3);
   rules.id='coopRules';
-  rules.append(el('strong','',coopQuota(n)+' zombie (+20%)'),el('span','','Vita boss +20%'));
+  rules.append(el('strong','',coopQuota(n)+' zombie'),el('span','','Vita boss +20%'));
   if(elite)rules.append(el('b','','Élite'));
   return rules
  }
- function openCoop(online=internetAvailable()){
+ function openCoop(online=internetAvailable(),retryLevel){
   const canUseInternet=internetAvailable(),canUseLAN=!!window.TurnoLAN;
   if(!canUseInternet&&!canUseLAN){openMenu();return}
   onlineRoom=canUseInternet&&(online||!canUseLAN);
-  if(!['coop','coopSetup','coopJoin'].includes(screen))coopLevel=coopUnlocked;
+  if(retryLevel)coopLevel=Math.min(coopUnlocked,retryLevel);
+  else if(!['coop','coopSetup','coopJoin'].includes(screen))coopLevel=coopUnlocked;
   game.mode='coop';
   panel('coop','Campagna co-op');
   const tabs=el('div','tabs coopModes');
@@ -255,7 +325,7 @@
   if(hero)body().append(el('p','sceneNote','Giochi come '+hero.name+(hero.sword?' con la sola spada':'')+'. Puoi cambiare personaggio dal menu principale.'));
   footer('Crea stanza',()=>{
    if(screen!=='coop')return;
-   coopStatus('joining',{hosting:true});
+   coopStatus('joining',{hosting:true,online:onlineRoom});
    if(onlineRoom)cb.coopHostOnline?.(coopLevel);else cb.coopHost?.(coopLevel)
   },'coopHost');
   foot().prepend(button('Entra con codice','soft',coopForm,'coopJoin'))
@@ -308,7 +378,7 @@
    }
    const digits=code.value.trim();
    if(!/^\d{8}$/.test(digits)){error.textContent='Inserisci tutte le 8 cifre del codice.';code.focus();return}
-   coopStatus('joining');
+   coopStatus('joining',{online:onlineRoom});
    if(onlineRoom)cb.coopJoinOnline?.(digits);else cb.coopJoin?.(address,digits)
   };
   code.enterKeyHint='go';
@@ -317,10 +387,25 @@
   code.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();connect()}});
   footer('Collegati',connect,'coopConnect').append(icon('arrow'))
  }
+ function reconnecting(seconds){
+  const overlay=$('reconnect'),show=Number.isFinite(seconds);
+  if(show)textIf('reconnectTime',Math.max(0,Math.ceil(seconds))+' s');
+  if(overlay.hidden===!show)return;
+  clearInput();
+  hideLesson();
+  overlay.hidden=!show;
+  for(const id of ['interface','levelLoading','levelInterlude','storyScreen']){
+   $(id).toggleAttribute('inert',show);
+  }
+  if(show)overlay.focus({preventScroll:true});
+  else if(lesson)lesson.last=performance.now();
+ }
  function leaveCoop(home=false){
+  const retryLevel=screen==='coopClosed'?coopLevel:null;
+  reconnecting(null);
   clearInput();
   cb.coopLeave?.();
-  if(home)openMenu();else openCoop(onlineRoom)
+  if(home)openMenu();else openCoop(onlineRoom,retryLevel)
  }
  function invitationActions(card,code,ip){
   const native=window.TurnoLAN,nav=window.navigator;
@@ -358,6 +443,9 @@
    peerMapReady?'Squadra pronta':'In attesa del compagno');
  }
  function coopStatus(kind,data){
+  if(kind==='reconnecting'){reconnecting(data?.seconds??30);return}
+  if(kind==='restored'){reconnecting(null);return}
+  if(kind==='closed'||kind==='joining')reconnecting(null);
   if(game.mode!=='coop'&&!window.TurnoLAN&&!internetAvailable())return;
   if(kind==='loading'){
    localMapReady=data.local;peerMapReady=data.peer;
@@ -395,7 +483,8 @@
   game.mode='coop';
   panel('coopLink',waiting?'Stanza creata':ready?'Connessione stabilita':data?.hosting?'Creo la stanza':'Collegamento');
   const stage=Number.isInteger(data?.level)?limit(data.level,1,totals.length):coopLevel;
-  const status=el('p','coopSignal',waiting?'In attesa del compagno':ready?coopTitle(stage):'Connessione in corso…');
+  const status=el('p','coopSignal',waiting?'In attesa del compagno':ready?coopTitle(stage):
+   data?.hosting?'Avvio del servizio…':'Cerco la stanza…');
   status.setAttribute('role','status');
   if(waiting){
    const card=el('div','coopTicket');
@@ -411,8 +500,9 @@
    invitationActions(card,code,online?'':data.ip);
   }else if(ready){
    localMapReady=peerMapReady=false;
+   coopLevel=Math.min(coopUnlocked,stage);
    const map=maps[worldIndex(stage)];
-   game={mode:'coop',world:map,level:stage,room:datasets[map][0],score:0,points:0,kills:0,remaining:coopQuota(stage),armor:0,
+   game={mode:'coop',world:map,level:stage,room:datasets[map][0],score:0,points:0,kills:0,remaining:coopQuota(stage,data.variant),armor:0,
     mateHp:100,down:false,mateDown:false,revive:0,mateRevive:0,mateName:'Compagno',bulletTime:0,
     hp:100,weapon:'pistol',weapons:['pistol'],ammo:12,reserve:Infinity,capacity:12};
   }
@@ -433,6 +523,7 @@
   }
   meter.setAttribute('aria-valuenow',String(Math.round(fraction*100)));
   $('reviveBar').style.transform='scaleX('+fraction+')'
+  textIf('reviveSeconds','Resta vicino · '+Math.max(.1,2*(1-fraction)).toFixed(1).replace('.',',')+' s');
  }
  function coopHUD(){
   const coop=game.mode==='coop',meter=$('mateMeter');
@@ -453,8 +544,9 @@
   if(guide){
    const status=game.aidStatus;
    textIf('rescueRange','Aiuto · '+game.aidDistance.toFixed(1).replace('.',',')+' m');
-   textIf('rescueHint',status==='up'?'↑ Sali':status==='down'?'↓ Scendi':
-    status==='blocked'?'Passa dall’altro lato':status==='near'?'Resta vicino':'Avvicinati');
+   const floor=game.mateFloor?' · P'+game.mateFloor:'';
+   textIf('rescueHint',status==='up'?'↑ Sali'+floor:status==='down'?'↓ Scendi'+floor:
+    status==='blocked'?'Aggira l’ostacolo':status==='near'?'Resta qui · 2 s':'Avvicinati');
    $('rescueArrow').style.transform='rotate('+Math.round(game.aidBearing*180/Math.PI)+'deg)';
   }
   if(!coop){showRevive(0);return}
@@ -463,7 +555,8 @@
   showRevive(!down&&game.mateDown?progress:0);
   const value=help?Math.round(progress*100):hp;
   const title=down?'Sei a terra':game.mateDown?'Aiutalo':game.mateName||'Compagno';
-  const detail=down?(progress?'Ti rianima':'Attendi aiuto'):game.mateDown?(progress?'Resta vicino':'Avvicinati'):'Vita';
+  const detail=down?(progress?'Ti rianima':'Attendi aiuto'):game.mateDown?(progress?'Resta vicino':'Avvicinati'):
+   game.mateFloor?'Piano '+game.mateFloor:'Vita';
   const hud=$('hud');
   if((hud.dataset.down==='1')!==down){
    if(down)clearInput();
@@ -486,11 +579,14 @@
   startSession({mode:setupMode,world,level})
  }
  function openMenu(){
+  finishLesson();
+  reconnecting(null);
+  game.trial=game.guide=false;
   campaignLabel();
   if(game.mode==='coop')game.mode='training';
   const online=internetAvailable();
   $('homeCoop').hidden=!window.TurnoLAN&&!online;
-  textIf('coopBadge',online?'Online':'Wi-Fi');
+  textIf('coopBadge',online?'Internet / Wi-Fi':'Wi-Fi');
   setScreen('home')
  }
  async function fadeBoot(black){
@@ -515,7 +611,7 @@
   setupPanel()
  }
  function startSession(p){
-  game={...game,...p,weapon:swordSelected()?'sword':'pistol',remaining:0,room:datasets[p.world][0],hp:100};
+  game={...p,weapon:p.trial||swordSelected()?'sword':'pistol',weapons:[],remaining:0,room:datasets[p.world][0],hp:100};
   cb.start?.(p)
  }
  function setupPanel(){
@@ -542,7 +638,14 @@
    }
    window.UTCampaign.preview({level,start,end,index,locked,worldName:datasets[world][0],
     record:cb.stageRecord?.(level),quota:totals[level-1],duel:level===totals.length,el,icon});
+   if(level===totals.length&&cb.campaignCompleted?.()&&cb.replayEnding)
+    body().append(optsRow('Rivedi il finale','play',()=>cb.replayEnding(),'replayEnding'));
   }else{
+   const guide=el('label','checkRow'),toggle=el('input');
+   toggle.type='checkbox';toggle.id='practiceGuide';
+   toggle.checked=!read('guide',false);
+   guide.append(el('span','','Guida ai comandi'),toggle);
+   body().append(guide);
    const note=el('div','stageCard sceneNote');
    note.append(el('strong','',datasets[world][0]),el('br'),document.createTextNode(
     datasets[world][1]+(swordSelected()?' Solo spada. '+waveTip+' La lama si infiamma per 15 s ogni minuto.':
@@ -550,7 +653,7 @@
    body().append(note)
   }
   const launch=footer(setupMode==='training'?'Entra nel Training':locked?'Completa il livello '+(level-1):'Gioca il livello '+level,()=>{
-   startSession({mode:setupMode,world,level})
+   startSession({mode:setupMode,world,level,guide:!!$('practiceGuide')?.checked})
   },'startBtn');launch.disabled=locked;launch.append(icon(locked?'lock':'arrow'))
  }
  function editTouchLayout(){
@@ -602,6 +705,19 @@
   window.UTWaveHUD?.settings(body());
   const label=el('label','checkRow');label.append(el('span','','Comandi per mancini'));const ck=el('input');ck.id='southpaw';ck.type='checkbox';ck.checked=config.leftHanded;ck.onchange=()=>{config.leftHanded=ck.checked;saveSettings();syncSettings()};label.append(ck);body().append(label);
   if(window.UTTouchLayout)body().append(optsRow('Dimensioni e posizione','settings',editTouchLayout,'editTouch'));
+  if(from==='home')window.UTProfile.controls(body());
+  const metrics=window.ArcGame?.performance?.();
+  if(metrics?.frames>0){
+   const detail=el('details','runMetrics');
+   const label=from==='pause'?'Prestazioni della partita':'Prestazioni dell’ultima partita';
+   detail.append(el('summary','',label));
+   const fps=metrics.fps.toLocaleString('it-IT',{maximumFractionDigits:1});
+   const profile=labels[metrics.profile]||metrics.profile;
+   const p95=metrics.p95Ms>1000?'>1000':metrics.p95Ms;
+   detail.append(el('p','hint',profile+' · '+Math.round(metrics.seconds)+' s · '+fps+' fps medi · 95° percentile '+p95+' ms'),
+    el('p','hint',number.format(metrics.frames)+' fotogrammi, '+number.format(metrics.over40Ms)+' oltre 40 ms. Picco '+Math.round(metrics.worstMs)+' ms.'));
+   body().append(detail);
+  }
   const help=section('Comandi');help.append(el('p','hint','Spingi il joypad fino al bordo per correre fino a 6 s. Rallenta o fermati per ricaricare la barra. Se si svuota, recupera almeno un quarto prima di ripartire. ROTOLA schiva nella direzione del movimento. '+
    (swordSelected()?'Trascina per orientare lo sguardo.':'Trascina per mirare anche durante il fuoco.')));
   help.append(el('p','hint','I bocconi ripristinano una parte della vita massima. Sarma +1%, formaggio di capra +2%, agnello +2,5%, Byrek +3,5%. Gli élite lasciano sempre cibo.'));
@@ -620,9 +736,11 @@
  function privacyPanel(){
   panel('privacy','Informativa sulla privacy');
   const sections=[
-   ["Titolare e contatti", "Ultimo Turno Online · 14 dicembre 2026. Il titolare del trattamento è Denis Collaku. Per assistenza, privacy e richieste sui dati puoi scrivere a collaku.denis95@gmail.com."],
+   ["Titolare e contatti", "Ultimo Turno Online 2.0.0 · 14 dicembre 2026. Il titolare del trattamento è Denis Collaku. Per assistenza, privacy e richieste sui dati puoi scrivere a collaku.denis95@gmail.com."],
    ["Cosa resta sul telefono", "Puoi giocare da solo senza account e senza connessione. Progressi, personaggi, Lek virtuali e preferenze restano sul dispositivo fino a quando cancelli i dati dell’app dalle impostazioni di Android o la disinstalli. Questa operazione elimina anche i progressi. Non offriamo il recupero dei salvataggi da un server."],
-   ["Partita a due", "Se scegli la co-op, i due dispositivi si scambiano i dati necessari per giocare insieme. Questi includono identificativi temporanei della stanza, personaggio, livello, comandi, posizione nel mondo virtuale, salute, punteggi ed eventi della partita. L’altro giocatore vede lo stato della partita. Comunica il codice solo alla persona con cui vuoi giocare."],
+   ["Trasferimento facoltativo", "Puoi esportare una copia dei progressi e delle preferenze dalle impostazioni. Il gioco la prepara sul telefono. Se decidi di incollarla o condividerla altrove, conserva la copia in un luogo privato. La disinstallazione non elimina le copie che hai salvato fuori dall’app."],
+   ["Partita a due", "Se scegli la co-op, i due dispositivi si scambiano i dati necessari per giocare insieme. Questi includono identificativi temporanei della stanza, personaggio, livello, comandi, posizione nel mondo virtuale, salute, punteggi, soccorsi ed eventi della partita. L’altro giocatore vede lo stato della partita. Il riepilogo viene composto localmente. Comunica il codice solo alla persona con cui vuoi giocare."],
+   ["Rientro in partita", "Sui server che supportano il rientro, il servizio riserva il posto per 30 secondi dopo una breve interruzione. Usa un identificativo temporaneo di ripresa e inoltra lo stato della partita per sincronizzare i telefoni."],
    ["Wi-Fi locale", "I telefoni comunicano direttamente usando indirizzi IP locali e un codice di accesso. I messaggi di gioco nella rete locale non sono cifrati. Usa una rete fidata. La partita locale non passa dal server Internet del gioco."],
    ["Co-op Internet", "Il servizio ospitato da Render inoltra i messaggi tra i due telefoni. La connessione fra ciascun telefono e il server è cifrata con TLS (WSS). La cifratura termina sul server. L’infrastruttura tratta indirizzi IP e informazioni tecniche sulla connessione per collegare i giocatori, limitare abusi e mantenere il servizio operativo."],
    ["Durata delle sessioni", "Il programma che gestisce le stanze opera in memoria, senza archivio delle partite. L’attesa di un compagno dura al massimo 10 minuti. La stanza viene rimossa alla chiusura e la sessione scade dopo 100 secondi senza scambio di dati di gioco. Il limite ai tentativi usa una finestra di 60 secondi. Le voci IP scadute vengono rimosse durante le pulizie attivate dalle connessioni successive o al riavvio."],
@@ -651,14 +769,17 @@
   });
   return interlude
  }
- function showLoading(kind,number,duration){
+ function showLoading(kind,number){
   const coop=game.mode==='coop';
+  game.level=number;
+  game.world=kind;
+  game.guide=game.trial=false;
+  game.room=datasets[kind][0];
   $('levelLoading').classList.toggle('inTeam',coop);
   $('coopLoading').hidden=!coop;
   if(coop)showCoopLoading();
-  $('loadingLevel').textContent=(game.mode==='coop'?'Co-op':'Arcade')+'  /  Livello '+String(number).padStart(2,'0');
+  $('loadingLevel').textContent=(coop?'Co-op':'Campagna')+'  /  Livello '+String(number).padStart(2,'0');
   $('loadingWorld').textContent=datasets[kind][0];
-  $('loadBar').style.animationDuration=duration+'ms';
   setScreen('loading')
  }
  function showGame(){setScreen('play');closeArms();updateHUD(game)}
@@ -671,6 +792,14 @@
   const balance=Number(window.ArcEconomy?.points)||0,can=balance>=h.price;
   const intro=el('div','swordOffer');
   intro.append(icon('helm'),el('strong','','Solo spada'),el('span','','Sblocco permanente in questo salvataggio'));
+  if(buyFrom==='heroes'){
+   const trial=button('Prova gratis per 45 s','trialStart',()=>{
+    if(screen!=='heroOffer'||trial.disabled)return;
+    trial.disabled=true;
+    startSession({mode:'training',world:'house',level:1,trial:true});
+   },'trySkanderbeg');
+   body().append(withIcon(trial,'play'));
+  }
   const detail=el('p','sceneNote','Un colpo elimina zombie comuni ed Élite. '+waveTip+' Contro i boss infligge 366 danni. La lama si infiamma per 15 s ogni minuto.');
   const bill=el('div','heroBill');
   for(const [label,value] of [['Saldo',balance],['Costo',h.price],[can?'Saldo residuo':'Ti mancano',Math.abs(balance-h.price)]]){
@@ -764,6 +893,13 @@
   const go=footer('Riprendi',resume,'resumeBtn');go.append(icon('play'));go.disabled=!!pending
  }
  function openPause(pending=false){
+  if(game.trial){
+   panel('pause','Prova di Skanderbeg');
+   body().append(el('p','sceneNote','Prova gratuita · '+Math.ceil(game.trialSeconds??45)+' s rimasti. '+waveTip));
+   pauseFooter(false,false);
+   textIf('leaveBtn','Fine prova');
+   return
+  }
   if(game.mode==='coop'){
    panel('pause',pending?'Pausa richiesta':'Pausa condivisa');
    const team=el('div','stageCard sceneNote');
@@ -801,7 +937,7 @@
  }
  function pause(){if(screen!=='play')return;if(game.mode!=='coop')openPause();cb.pause?.()}
  // ARMERIA: buying pauses the game. From the HUD, closing resumes play directly.
- function openStore(){if(screen!=='play'||game.mode==='coop'||swordReady())return;closeArms();cb.pause?.();storePanel('hud')}
+ function openStore(){if(screen!=='play'||game.mode==='coop'||game.trial||swordReady())return;closeArms();cb.pause?.();storePanel('hud')}
  function storePanel(from){
   if(swordSelected())return;
   const priorScroll=from?0:body().querySelector('.shopList')?.scrollTop||0;
@@ -825,6 +961,8 @@
    info.append(el('small','',desc));
    const state=st?.state||'buy';
    const b=button(state==='buy'?fmt(price):labels[state]||'—','shopBuy',()=>{
+    if(b.disabled||!b.isConnected)return;
+    b.disabled=true;
     const res=cb.buy?.(id)||{ok:false,msg:'Non disponibile'};
     if(!res.ok)notice(res.msg||'Acquisto non riuscito');
     storePanel()
@@ -849,16 +987,70 @@
   list.scrollTop=priorScroll
  }
  function resume(){if(game.mode!=='coop')showGame();cb.resume?.()}
+ const number=new Intl.NumberFormat('it-IT',{maximumFractionDigits:0});
+ function warnSave(){
+  const warning=el('p','saveWarning','Risultato non salvato su questo telefono. Controlla lo spazio disponibile e riprova.');
+  warning.setAttribute('role','alert');
+  body().prepend(warning);
+ }
+ function resultGrid(rows,team=false){
+  const grid=el('dl','resultGrid'+(team?' teamGrid':''));
+  for(const [label,value] of rows){
+   const stat=el('div');
+   stat.append(el('dt','',label),el('dd','',value));
+   grid.append(stat)
+  }
+  body().append(grid)
+ }
+ function soloRecap(won,data,completed){
+  const points=data.score??game.score??0;
+  const best=cb.stageRecord?.(completed)??0;
+  const record=won&&points>(data.prevRecord??best)&&points===best;
+  const stats=[[record?'Nuovo record':'Punteggio',number.format(points)+' pt'],
+   ['Record del livello',best>0?number.format(best)+' pt':'—'],
+   ['Zombie eliminati',number.format(data.kills??game.kills??0)]];
+  if(Number.isFinite(data.earnedLek))stats.push(['Incassati',fmt(data.earnedLek)]);
+  if(data.spentLek>0)stats.push(['Spesi',fmt(data.spentLek)]);
+  stats.push(['Saldo',fmt(window.ArcEconomy.points)]);
+  resultGrid(stats);
+  if(game.mode!=='arcade'||data.saved===false)return;
+  const next=heroRoster.find(h=>!h.unlocked&&!h.price);
+  if(next)body().append(el('p','sceneNote','Prossimo eroe · '+next.name+' al livello '+firstLevel[next.world-1]));
+  else{
+   const legend=heroRoster.find(h=>!h.unlocked&&h.price);
+   if(legend){
+    const gap=legend.price-window.ArcEconomy.points;
+    body().append(el('p','sceneNote',gap>0?'Per '+legend.name+' mancano '+fmt(gap)+'.':legend.name+' è disponibile in Personaggio.'));
+   }
+  }
+ }
  function finish(won,data={}){
+  finishLesson();
+  if(data.trial||game.trial){
+   panel('result','Prova conclusa');
+   body().append(el('p','sceneNote','Puoi riprovare la combo o tornare alla scelta del personaggio.'));
+   footer('Personaggi',()=>{exitToMenu();heroPanel()},'returnHeroes').append(icon('figure'));
+   body().append(optsRow('Riprova per 45 s','retry',()=>startSession({mode:'training',world:'house',level:1,trial:true}),'trialAgain'));
+   body().append(optsRow('Menu principale','exit',exitToMenu));
+   return
+  }
   if((data.mode||game.mode)==='coop'){
    const completed=data.level??game.level,finale=won&&completed===totals.length;
-   panel('coopResult',finale?'Campagna completata':won?'Livello superato':'Squadra sconfitta');
+   panel('coopResult',finale?'Seduta conclusa':won?'Livello superato':'Squadra sconfitta');
    const result=el('div','stageCard sceneNote');
    const kills=data.kills??game.kills??0;
    result.append(el('strong','',coopTitle(completed)),el('p','sceneNote',kills+(kills===1?' zombie eliminato':' zombie eliminati')+' in squadra.'));
    body().append(result);
+   if([data.personalKills,data.mateKills,data.rescues,data.mateRescues].every(Number.isFinite)){
+    const summary=(count,aid)=>count+' zombie · '+aid+(aid===1?' soccorso':' soccorsi');
+    resultGrid([['Tu',summary(data.personalKills,data.rescues)],
+     ['Compagno',summary(data.mateKills,data.mateRescues)]],true);
+   }
+   if(data.saved===false)warnSave();
+   else if(won&&coopUnlocked<completed)
+    body().append(el('p','sceneNote','Tappa registrata. La tua campagna a due riparte dal livello '+coopUnlocked+'.'));
    if(finale){
-    body().append(el('p','coopSignal','Quattro mondi · 13 livelli'),el('p','sceneNote','Avete sconfitto Idramo e Saliveriscia. Il Parlamento è libero!'));
+    body().append(el('p','coopSignal','Il Parlamento è libero!'));
     footer('Scegli livello',()=>leaveCoop(),'coopRetry').prepend(icon('retry'))
    }else{
     const target=won?completed+1:completed;
@@ -878,11 +1070,19 @@
    body().append(optsRow('Menu principale','exit',()=>leaveCoop(true),'coopHome'));
    return
   }
-  panel('result',won?'Livello superato':'Partita terminata');
-  const box=section('Punteggio');box.append(el('span','metricBig',String(data.score??game.score??0)));
-  body().append(el('p','sceneNote',(data.kills??game.kills??0)+' zombie eliminati'));
   const completed=(data.level??game.level??1);
-  if(won&&completed>=totals.length)body().append(el('p','sceneNote','Hai sconfitto Idramo e Saliveriscia. Quattro mondi completati!'));
+  panel('result',won?completed===totals.length?'Campagna completata':'Livello superato':'Partita terminata');
+  soloRecap(won,data,completed);
+  if(data.saved===false){
+   warnSave();
+   footer('Riprova il livello',()=>cb.retry?.(),'retryBtn').append(icon('retry'));
+   foot().prepend(button('Menu principale','soft',exitToMenu,'finishHome'));
+   return
+  }
+  if(won&&completed===totals.length){
+   if(cb.replayEnding)body().append(optsRow('Rivedi il finale','play',()=>cb.replayEnding(),'replayEnding'));
+   body().append(el('p','sceneNote','Hai sconfitto Idramo e Saliveriscia. Quattro mondi completati!'));
+  }
   if(won&&completed===9)body().append(el('p','sceneNote','Mondo 4 sbloccato · Parlamento'));
   if(won&&completed<totals.length&&game.mode==='arcade'){
    body().append(optsRow('Rigioca il livello','retry',()=>cb.retry?.()));
@@ -891,6 +1091,7 @@
   body().append(optsRow('Menu principale','exit',exitToMenu))
  }
  function back(){
+  if(!$('reconnect').hidden){leaveCoop();return true}
   if(document.body.dataset.story){cb.skipStory?.();return true}
   if(screen==='confirmExit'){openPause();return true}
   if(screen==='heroOffer'){closeOffer();return true}
@@ -919,7 +1120,8 @@
  // Blood on the lens: a red vignette that jumps to the hit's strength and fades in about a second.
  let lensLevel=0,lensAt=0;
  function lens(amount){
-  const a=Math.max(0,Math.min(.85,Number(amount)||0));if(!a||screen!=='play')return;
+  const cap=(game.mateDown||game.crossing||game.exitRequired) ? .18 : .48;
+  const a=Math.max(0,Math.min(cap,Number(amount)||0));if(!a||screen!=='play')return;
   const now=performance.now(),left=lensLevel*Math.max(0,1-(now-lensAt)/1000),level=Math.max(a,left);
   lensLevel=level;lensAt=now;
   const n=$('bloodLens');if(!n)return;
@@ -966,6 +1168,7 @@
   // can skip every idle frame between two consecutive HUD updates.
   const strike=Number.isInteger(game.slash)?game.slash:strikeCount-1;
   const swinging=game.slashProgress>=0&&game.slashProgress<.72;
+  if(game.trial&&swinging&&strike===strikeCount-1)finishLesson();
   const index=sword?String(swinging?strike:(strike+1)%strikeCount):'';
   window.UTWaveHUD?.update(index,!game.down&&game.hp>0);
   if(action.dataset.strike!==index){
@@ -984,12 +1187,15 @@
   game=Object.assign(game,state);
   if(screen!=='play')return;
   coopHUD();
+  updateLesson();
   const bossMeter=$('bossMeter'),bossActive=game.bossHp>0&&game.bossMaxHp>0;
   if(bossActive&&bossMeter.hidden){
    // Do not carry a previous objective over the arrival animation.
    clearTimeout(bannerTimer);bannerTimer=0;bannerQueue.length=0;$('banner').hidden=true;
   }
   const rival=$('rivalMeter'),duel=bossActive&&game.rivalHp>0&&game.rivalMaxHp>0;
+  const finalBoss=game.level===totals.length&&bossActive;
+  const sigil=finalBoss?(game.bossId==='parliament_saliveriscia'?'▲ ':'◆ '):'';
   bossMeter.hidden=!bossActive;rival.hidden=!duel;
   bossMeter.classList.toggle('duel',duel);
   if(duel){
@@ -999,8 +1205,8 @@
     $('rivalBar').style.transform='scaleX('+limit(hp/max,0,1)+')';
     textIf('rivalValue',hp+' / '+max);
    }
-   textIf('rivalName',game.rivalName);
-   textIf('duelGold',game.bossName);textIf('duelSilver',game.rivalName);
+   textIf('rivalName','▲ '+game.rivalName);
+   textIf('duelGold','◆ '+game.bossName);textIf('duelSilver','▲ '+game.rivalName);
    textIf('rivalPhase',game.rivalFalling?'IN ARRIVO':game.rivalCharging?'CARICA':'');
    rival.classList.toggle('charging',game.rivalCharging);
   }
@@ -1013,8 +1219,11 @@
     $('bossBar').style.transform='scaleX('+limit(current/max,0,1)+')';
    }
    textIf('bossValue',current+' / '+max);
-   textIf('bossName',game.bossName||'Boss');
-   textIf('bossPhase',game.bossFalling?'IN ARRIVO':game.bossCharging?'CARICA':game.bossPhase===2?'FASE II':'');
+   textIf('bossName',sigil+(game.bossName||'Boss'));
+   const changing=game.level===6&&game.bossPhase===1&&current<=max*.65;
+   const phase=changing?'LA MASCHERA SI INCRINA':game.bossPhase===2?'FASE II':finalBoss&&!duel?'FURIA':'';
+   textIf('bossPhase',game.bossFalling?'IN ARRIVO':game.bossCharging?'CARICA':phase);
+   bossMeter.classList.toggle('changing',changing);
    bossMeter.classList.toggle('charging',game.bossCharging);
   }
   const hp=limit(Math.round(100*(Number(game.hp)||0)/(game.maxHp||100)),0,100);
@@ -1050,7 +1259,7 @@
   $('reloadBar').parentElement.hidden=!game.reloading;
   if(game.reloading)fill('reloadBar',game.reloadProgress||0);
   $('reloadBtn').classList.toggle('dim',!canReload);
-  const shots=game.mode==='coop'?0:Number(game.adrenaline)||0;$('adrenalineBtn').hidden=shots<=0;
+  const shots=game.mode==='coop'||game.trial?0:Number(game.adrenaline)||0;$('adrenalineBtn').hidden=shots<=0;
   if(shots>0)textIf('adrenalineText','Adrenalina ('+shots+')');
   const od=Number(game.overdrive)||0,odNode=$('overdrive'),sword=swordReady();
   const flaming=sword&&(game.flaming===true||od>0);
@@ -1062,7 +1271,7 @@
   }
   // AK-47 unlocks per stage after 5 pistol kills in the current level.
   const tracker=$('akTracker');tracker.hidden=sword||game.akUnlocked!==false||(game.weapons||[]).includes('ak');
-  if(!tracker.hidden)textIf('akTracker','AK-47: '+Math.min(5,Number(game.akKills)||0)+'/5 kill pistola');
+  if(!tracker.hidden)textIf('akTracker','AK-47 · '+Math.min(5,Number(game.akKills)||0)+'/5'+(game.mode==='coop'?' in squadra':'')+' con pistola');
   document.body.classList.toggle('slowmo',(Number(game.bulletTime)||0)>0);
   textIf('weaponName',gunNames[game.weapon]||'Pistola');
   const ammoRead=$('weaponName').parentElement,special=String(game.weapon==='shotgun');
@@ -1070,15 +1279,22 @@
   if(armed)renderWeaponOptions();
   textIf('roomText',game.room||datasets[game.world]?.[0]||'Training');
   const zone=game.zoneName||game.room||'';
-  textIf('levelTag',game.mode==='training'?(game.targetsOn?'Training  /  Bersagli colpiti '+(game.targetHits||0):'Training'):'Liv. '+(game.level||1)+'  /  '+zone+(game.wave?'  /  Ondata '+game.wave:''));
+  textIf('levelTag',game.trial?'Prova di Skanderbeg':game.mode==='training'?(game.targetsOn?'Training  /  Bersagli colpiti '+(game.targetHits||0):'Training'):'Liv. '+(game.level||1)+'  /  '+zone+(game.wave?'  /  Ondata '+game.wave:''));
   const score=$('hudScore');score.hidden=game.mode!=='arcade';if(!score.hidden)textIf('hudScore',(game.score||0)+' pt');
+  $('hud').classList.toggle('inTrial',!!game.trial);
+  if(game.trial){
+   textIf('countLabel','Fine prova');
+   textIf('countValue',Math.max(0,Math.ceil(game.trialSeconds??45))+' s');
+   $('countIcon').hidden=$('exitArrow').hidden=$('exitFloor').hidden=true;
+   return
+  }
   // The elevator signal applies to both clients. Keep the route visible
   // for the player who still has to enter the cabin.
   const waiting=game.mode==='coop'&&game.waitingMate&&!game.crossing;
   const guiding=game.exitRequired||game.crossing||bossActive||waiting;
   const locked=game.mode!=='training'&&game.sectorHalf&&game.kills<game.sectorHalf;
   textIf('countLabel',waiting?'Attendi il compagno':game.exitRequired?'Raggiungi l’uscita':game.crossing?'Obiettivo':duel?'Sconfiggi entrambi':bossActive?'Sconfiggi il boss':locked?'Quota da raggiungere':game.mode==='training'?'In scena':'Rimasti');
-  textIf('countValue',waiting?'':game.exitRequired?(Number.isFinite(game.exitDistance)?Math.ceil(game.exitDistance)+' m':''):bossActive?'':game.remaining??0);
+  textIf('countValue',waiting||game.crossing?'':game.exitRequired?(Number.isFinite(game.exitDistance)?Math.ceil(game.exitDistance)+' m':''):bossActive||locked?'':game.remaining??0);
   const arrow=$('exitArrow'),floor=$('exitFloor');
   $('countIcon').hidden=!!guiding;
   arrow.hidden=!guiding||!!waiting||!Number.isFinite(game.exitBearing)||(game.crossing&&game.destination===null);
@@ -1087,7 +1303,7 @@
    if(arrow.style.transform!==rotation)arrow.style.transform=rotation
   }
   if('exitRequired' in state && !('exitFloorHint' in state))game.exitFloorHint='';
-  const hint=waiting?'':game.crossing?game.objective:locked?game.kills+' / '+game.sectorHalf+' eliminati':
+  const hint=waiting?'':game.crossing?game.objective?.replace(' -> ',' · '):locked?game.kills+' / '+game.sectorHalf+' eliminati':
    game.exitRequired&&['Sali','Scendi'].includes(game.exitFloorHint)?game.exitFloorHint:'';
   floor.hidden=!hint;
   if(hint)textIf('exitFloor',hint)
@@ -1132,7 +1348,7 @@
  function bindControls(){
   function dragControl(node,state,start,move,stop){
    node.addEventListener('pointerdown',e=>{
-    if(screen!=='play'||bulletCam||game.mode==='coop'&&game.down||state.id!==null||(e.pointerType==='mouse'&&e.button!==0))return;
+    if(screen!=='play'||bulletCam||!$('reconnect').hidden||game.mode==='coop'&&game.down||state.id!==null||(e.pointerType==='mouse'&&e.button!==0))return;
     if(armed){closeArms();e.preventDefault();return}
     state.id=e.pointerId;state.x=e.clientX;state.y=e.clientY;
     try{node.setPointerCapture(e.pointerId)}catch(_){}
@@ -1145,7 +1361,12 @@
     e.preventDefault()
    });
    const release=e=>{
-    if(state.id!==e.pointerId)return;state.id=null;stop?.(e)
+    if(state.id!==e.pointerId)return;
+    if(e.type!=='pointerup'){
+     if(state===fireTouch&&!fireKey)input.attackTap=false;
+     if(state===rollTouch)input.roll=false;
+    }
+    state.id=null;stop?.(e)
    };
    for(const event of ['pointerup','pointercancel','lostpointercapture'])node.addEventListener(event,release)
   }
@@ -1158,39 +1379,53 @@
    $('knob').style.transform='translate('+(nx*capped*r*.68).toFixed(1)+'px,'+(ny*capped*r*.68).toFixed(1)+'px)';
    movement()
   }
-  const addLook=(e,dx,dy)=>{input.lookX+=dx;input.lookY+=dy};
+  const addLook=(e,dx,dy)=>{
+   input.lookX+=dx;input.lookY+=dy;
+   if(Math.abs(dx)+Math.abs(dy)>1)gesture('look');
+  };
   dragControl($('joy'),joyState,positionJoy,positionJoy,()=>{joyState.x=joyState.y=0;$('knob').style.transform='';movement()});
   dragControl($('lookzone'),drag,null,addLook,null);
   // Keep quick taps even if touch down and up both fall between simulation ticks.
-  const touchAttack=()=>{if(swordReady())input.swordTap=true;movement()};
+  const touchAttack=()=>{input.attackTap=true;movement()};
   dragControl($('fire'),fireTouch,touchAttack,addLook,movement);
-  const startRoll=()=>{if(screen==='play'&&!bulletCam&&!armed&&!(game.mode==='coop'&&game.down))input.roll=true};
+  const startRoll=()=>{
+   if(screen!=='play'||bulletCam||armed||!$('reconnect').hidden||game.down)return;
+   input.roll=true;
+   gesture('roll');
+  };
   dragControl($('rollBtn'),rollTouch,startRoll,()=>{},null);
   $('rollBtn').addEventListener('click',e=>{if(e.detail===0)startRoll()});
   const moveCodes=['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'];
   window.addEventListener('keydown',e=>{
    if(e.key==='Escape'){if(!e.repeat&&back())e.preventDefault();return}
-   if(screen!=='play'||bulletCam||game.mode==='coop'&&game.down||e.ctrlKey||e.altKey||e.metaKey)return;
+   if(screen!=='play'||bulletCam||!$('reconnect').hidden||game.mode==='coop'&&game.down||e.ctrlKey||e.altKey||e.metaKey)return;
    if(moveCodes.includes(e.code)){
     keys.add(e.code);movement();e.preventDefault()
-   }else if(e.code==='Space'){if(!fireKey&&swordReady())input.swordTap=true;fireKey=true;movement();e.preventDefault()}
+   }else if(e.code==='Space'){
+    if(e.repeat&&!fireKey)return;
+    if(!fireKey)input.attackTap=true;
+    fireKey=true;movement();e.preventDefault()
+   }
    else if(/^Digit[0-9]$/.test(e.code)){if(!e.repeat){const n=Number(e.code[5]);equip(gunOrder[(n+9)%10])}e.preventDefault()}
    else if(e.code==='KeyC'&&!e.repeat){startRoll();e.preventDefault()}
    else if(e.code==='KeyR'&&!e.repeat&&!swordReady()){cb.reload?.();e.preventDefault()}
    else if(e.code==='KeyB'&&!e.repeat){openStore();e.preventDefault()}
-   else if(e.code==='KeyF'&&game.mode!=='coop'&&!e.repeat){cb.adrenaline?.();e.preventDefault()}
+   else if(e.code==='KeyF'&&game.mode!=='coop'&&!game.trial&&!e.repeat){cb.adrenaline?.();e.preventDefault()}
    else if(e.code==='KeyQ'&&!e.repeat){openArms();e.preventDefault()}
   });
   window.addEventListener('keyup',e=>{
    if(moveCodes.includes(e.code)){keys.delete(e.code);movement()}
    else if(e.code==='Space'){fireKey=false;movement()}
   });
-  window.addEventListener('blur',()=>{clearInput();if(screen==='play')pause()});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden){clearInput();if(screen==='play')pause()}});
+  const interrupt=()=>{clearInput();if(screen==='play'&&$('reconnect').hidden)pause()};
+  window.addEventListener('blur',interrupt);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)interrupt()});
   $('hud').addEventListener('contextmenu',e=>e.preventDefault());
   $('backBtn').onclick=back;$('pauseBtn').onclick=pause;$('armsBtn').onclick=openArms;$('closeArms').onclick=closeArms;
   $('storeBtn').onclick=openStore;$('reloadBtn').onclick=()=>{if(swordReady()||game.mode==='coop'&&game.down)return;closeArms();cb.reload?.()};
-  $('adrenalineBtn').onclick=()=>{if(game.mode==='coop')return;closeArms();cb.adrenaline?.()};
+  $('adrenalineBtn').onclick=()=>{if(game.mode==='coop'||game.trial)return;closeArms();cb.adrenaline?.()};
+  $('skipLesson').onclick=finishLesson;
+  $('leaveReconnect').onclick=()=>leaveCoop();
   $('homeCoop').onclick=()=>openCoop();
   $('cancelCoopLoad').onclick=$('cancelCoopInterlude').onclick=()=>{
    if(game.mode==='coop'&&(screen==='loading'||screen==='interlude'))leaveCoop();

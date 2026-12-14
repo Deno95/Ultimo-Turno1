@@ -66,7 +66,7 @@ function create(kind,scene,options={}){
  if(!['house','ship','office','empty','parliament'].includes(kind))kind='empty';
  const parliament=kind==='parliament';
  const parliamentStage=parliament?Math.max(1,Math.min(4,Math.trunc(options.stage)||4)):0;
- let chamber=null,coopPartner=null,replicating=false;
+ let chamber=null,coopPartner=null,replicating=false,roomTelevision=null;
  function bindCoopPartner(p){
   coopPartner=p;
   chamber?.presidencyFlag.record(p?recordFire:null);
@@ -654,6 +654,17 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   return registerProp(k,68,'wood',{kind:'floor',k,x1:x-w/2,x2:x+w/2,z1:z-d/2,z2:z+d/2},p=>{
    p.tint='#a78660';
    originals(k,'m099',x,y,z,scale,0,p);
+   if(house && z>2){
+    // Dinner details remain part of the table instance, even on breakage.
+    box(k,'#922637',x,y+h+.006,z,.74,.012,d+.025);
+    for(const side of [-1,1]){
+     cyl(k,'#ebe2cc',x+side*.84,y+h+.027,z,.39,.035);
+     cyl(k,'#698678',x+side*.93,y+h+.091,z+side*.34,.13,.177);
+    }
+    cyl(k,'#e1cbb0',x,y+h+.028,z,.62,.045);
+    cyl(k,'#c37a2a',x,y+h+.086,z,.54,.088);
+    for(let i=0;i<5;i++)shape(k,'box','matte','#f6bf66',x,y+h+.132,z,.48,.01,.011,0,i*Math.PI/5);
+   }
    addSolid(x,y,z,w,h,d);
   },'table');
  }
@@ -736,7 +747,22 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    if(/Soggiorno|studio|Quadrato/.test(name)){
     registerProp(k,85,'fabric',{kind:'floor',k,x1:cx-1.1,x2:cx+1.1,z1:z1+1.05,z2:z1+1.95},p=>{originals(k,'m026',cx,y,z1+1.5,1.1,0,p);addSolid(cx,y,z1+1.5,2.05,1.05,.82)});
     registerProp(k,55,'fabric',{kind:'floor',k,x1:rim-.45,x2:rim+.45,z1:z2-2.45,z2:z2-1.55},p=>{originals(k,'m000',rim,y,z2-2.0,1.05,sg*Math.PI*.43,p);addSolid(rim,y,z2-2,.86,1,.84)});
-    if(name==='Soggiorno'){registerProp(k,50,'glass_tech',{kind:'floor',k,x1:cx+.25,x2:cx+1.07,z1:z2-1.16,z2:z2-.54},p=>{originals(k,'m027',cx+.66,y,z2-.85,1.3,Math.PI,p);addSolid(cx+.66,y,z2-.85,.82,1.0,.62)})}
+    if(name==='Soggiorno'){
+     // The stand and the broadcast panel share one destructible prop.
+     const x=cx+2.10,z=z2-.83;
+     roomTelevision=registerProp(k,50,'glass_tech',{kind:'floor',k,x1:x-1.48,x2:x+1.48,z1:z-.3,z2:z+.3},p=>{
+      solidBox(k,'#563721',x,y,z,2.96,.79,.60,'walnut');
+      box(k,'#1c1820',x,y+.39,z-.307,2.80,.58,.024);
+      for(const d of [-1,0,1]){
+       box(k,'#814d36',x+d*.92,y+.39,z-.329,.9,.56,.018,'walnut');
+       box(k,'#c29a6e',x+d*.92,y+.55,z-.36,.24,.02,.055,'metal');
+      }
+      for(const d of [-.87,.87])box(k,'#13181e',x+d,y+.88,z,.09,.19,.28,'metal');
+      solidBox(k,'#13181e',x,y+.94,z,2.82,1.60,.14,'metal');
+      box(k,'#fa4026',x-.96,y+.956,z-.075,.056,.013,.017,'beacon');
+      p.screen={x,y:y+1.74,z:z-.078};
+     });
+    }
    }else{
     diningTable(k,cx-sg*.60,cz,1.23);
     for(const dir of [-1,1]){registerProp(k,40,'wood',{kind:'floor',k,x1:cx-sg*.62-.31,x2:cx-sg*.62+.31,z1:cz+dir*1.09-.29,z2:cz+dir*1.09+.29},p=>{originals(k,'m098',cx-sg*.62,y,cz+dir*1.09,1,dir===1?Math.PI:0,p);addSolid(cx-sg*.62,y,cz+dir*1.09,.61,1,.58)})}
@@ -1580,7 +1606,9 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    vertexShader:`uniform float time;varying vec3 rgb;
     void main(){vec4 p=instanceMatrix*vec4(position,1.);
      float seed=dot(instanceMatrix[3].xyz,vec3(7.6,9.92,3.3));
-     rgb=instanceColor*(.21+.79*step(-.23,sin(seed+time*(3.3+mod(seed,6.)))));
+     float sweep=fract(time*.37-instanceMatrix[3].x*.033-instanceMatrix[3].z*.019);
+     float activity=.22+.33*(.5+.5*sin(seed+time*3.));
+     rgb=instanceColor*(activity+.55*smoothstep(.72,1.,sweep));
      gl_Position=projectionMatrix*modelViewMatrix*p;}`,
    fragmentShader:`varying vec3 rgb;void main(){gl_FragColor=vec4(rgb,1.);
     #include <colorspace_fragment>
@@ -3050,7 +3078,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   for(const d of doors)for(const l of d.leaves){l.mesh?.geometry.dispose();l.marks?.mesh.dispose();l.chips?.mesh.dispose()}
   marks?.mesh.dispose();chips?.mesh.dispose();scorches?.mesh.dispose();bloodSplats?.mesh.dispose();bloodRuns?.mesh.dispose();bloodStains?.mesh.dispose();
  }
- function dispose(){disposed=true;disposeWreck();scene.remove(root);for(const g of layers)g.traverse(m=>{if(m.isInstancedMesh)m.dispose()});for(const r of resources)r.dispose();root.clear()}
+ function dispose(){disposed=true;direction?.stop();disposeWreck();scene.remove(root);for(const g of layers)g.traverse(m=>{if(m.isInstancedMesh)m.dispose()});for(const r of resources)r.dispose();root.clear()}
  build();indexOpenings();flush();prepareSills();bloodSets();
  for(const p of spawns){
   if(p.y===0&&!foodSites[0].includes(p))foodSites[0].push(p);
@@ -3063,6 +3091,10 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  const spawn=chamber?.spawn||{x:0,y:0,z:bare?-3:ship?-7.5:-8,yaw:0};
  update(0,[spawn]);
  const exit=chamber?.exit||point(0,(count-1)*H,bare?60:house?18:ship?24:13);
+ const direction=host.UTDirection?.create({
+  T,kind,layers,resources,H,spawn,free,doors,roomTelevision,sectorGate,lift,parliamentStage,
+  low:()=>lowQuality,enableTextures:img
+ });
  // Co-op sends cumulative changes. A dropped or coalesced frame must not
  // leave a solid panel, floor, closed door or lift behind on one phone.
  const grids=panels.concat(doors.flatMap(d=>d.leaves)),damage=new Map(),breaches=[],fire=[];
@@ -3156,7 +3188,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   }
   if(out?.cells.length)fx.debris(out,out.cells[0]);
  }
- return {spawn,bindCoopPartner,bindReplica,sceneFrame,validScene,applyScene,parliamentStage,presidencyFlag:chamber?.presidencyFlag,get spawns(){return activeSpawns},sectorGate,openSectorGate,sectorAt,foodSites,
+ return {spawn,direction,bindCoopPartner,bindReplica,sceneFrame,validScene,applyScene,parliamentStage,presidencyFlag:chamber?.presidencyFlag,get spawns(){return activeSpawns},sectorGate,openSectorGate,sectorAt,foodSites,
   floorIndexAt:nearestStorey,roofTopY,planBossDrop,breachBossFloor,
   bloodProbe,bloodDistance,bloodFloor,bloodPoolRadius,get floorRevision(){return floorRevision},
   walkableTileMask,tile,hasCeiling,isPerimeterSafe,safeZones,lift,unlockLift,liftTarget,recoverLanding,get activeStage(){return activeStage},

@@ -201,7 +201,7 @@
     }
     return true;
   }
-  function create({scene,world,player,level=1,mateSword=false,effect=()=>{},playZombieVoice,releaseZombieVoice}){
+  function create({scene,world,player,level=1,variant=host.ArcCombat.variant,mateSword=false,effect=()=>{},playZombieVoice,releaseZombieVoice}){
     const looks=host.ARCADE_BODIES.zombies,recipes=[host.UTRoster.levelBosses[level-1]];
     if(level===13)recipes.push(host.UTRoster.finalRival);
     const group=new T.Group();
@@ -212,8 +212,9 @@
     const waveFx=player.sword||mateSword?host.UTWaveFX?.create(scene,world,fx):null;
     const fronts=waveFx?Array.from({length:2},()=>({seen:0,start:new T.Vector3(),goal:new T.Vector3(),
       t:0,distance:0,previous:0,yaw:0,flaming:false})):null;
-    const total=host.ArcCombat.coopQuota(level),incoming=new Uint8Array(total+10);
+    const total=host.ArcCombat.coopQuota(level,variant),incoming=new Uint8Array(total+10);
     const bars=host.UTEncounters.eliteBars(group,Math.floor(total/10));
+    let eliteAnnounced=false;
     // Reserve the same bounded number of regular actors as the host and one sleeper per look.
     const perLook=Math.min(6,Math.ceil(total/looks.length))+1;
     const regular=looks.length*perLook,budgetSize=regular+recipes.length;
@@ -314,6 +315,10 @@
       e.pose.hit=a[11]/100;e.pose.dead=a[12]/100;e.pose.rise=a[14]<0?undefined:a[14]/100;
       const growth=a[13]/100;
       if(e.mutation!==growth){
+        if(!eliteAnnounced&&growth>0&&e.hp>0){
+          eliteAnnounced=true;
+          effect('banner',{text:'Élite in arrivo'});
+        }
         if(e.mutation<.23&&growth>=.23)effect('eliteMutation',{at:e.p});
         if(e.mutation<.51&&growth>=.51){
           at.set(e.p.x,e.p.y+1.28,e.p.z);fx.light(at,2.1,0xe6462c,2.4,12);fx.dust(at,2,0x6a2b28);
@@ -416,9 +421,9 @@
           wound(target,zones[a[3]],a[4]/10,a[5]/10,a[15],a[2],host.ArcCombat.order[a[16]],a[17]);break;
         }
         case SPEECH:{
-          const b=bosses[a[2]],recipe=b.recipe;
-          if(b.hp>0)effect('bossSpeech',{actor:b.model,bossId:recipe.id,voiceId:recipe.voiceId||recipe.id,
-            line:a[3],text:recipe.catchphrases?.[a[3]-1],worldVoice:recipe.worldVoice,at:b.p,phase:b.phase});
+          const b=bosses[a[2]],recipe=b.recipe,second=b.phase===2&&recipe.phase2;
+          if(b.hp>0)effect('bossSpeech',{actor:b.model,bossId:recipe.id,voiceId:second?'baal':recipe.voiceId||recipe.id,
+            line:a[3],text:(second||recipe).catchphrases?.[a[3]-1],worldVoice:second?undefined:recipe.worldVoice,at:b.p,phase:b.phase});
           break;
         }
         case HURT:effect('hurt',{at:at.set(a[4]/100,a[5]/100,a[6]/100),hp:a[2]/10,amount:a[3]/10});break;

@@ -13,6 +13,8 @@
 <link rel="stylesheet" href="coop-support.css">
 <script defer src="three.js"></script>
 <script defer src="roster.js"></script>
+<link rel="stylesheet" href="profile.css">
+<script defer src="profile.js"></script>
 <link rel="stylesheet" href="access.css">
 <script defer src="access.js"></script>
 <script defer src="voice-space.js"></script>
@@ -27,6 +29,7 @@
 <link rel="stylesheet" href="hero-preview.css">
 <script defer src="hero-preview.js"></script>
 <script defer src="parliament.js"></script>
+<script defer src="direction.js"></script>
 <script defer src="worlds.js"></script>
 <script defer src="loose-hand.js"></script>
 <script defer src="ragdoll.js"></script>
@@ -54,6 +57,7 @@
 <script defer src="story-chapters.js"></script>
 <script defer src="story-foley.js"></script>
 <script defer src="story.js"></script>
+<script defer src="epilogue.js"></script>
 <script defer src="main.js"></script>
 </head>
 <body data-screen="boot">
@@ -98,7 +102,7 @@
       <button id="homeContinue" class="menuAction featured"><i data-icon="play"></i><span><strong id="continueTitle">Inizia la campagna</strong><small id="continueWorld">Casa · Liv. 1</small></span></button>
       <button id="homeArcade" class="menuAction" aria-label="Scegli livello Arcade"><i data-icon="arcade"></i><span>Scegli livello</span></button>
      </div>
-     <button id="homeCoop" class="menuAction" hidden><i data-icon="figures"></i><span>Co-op</span><small id="coopBadge">Wi-Fi</small><i data-icon="arrow"></i></button>
+     <button id="homeCoop" class="menuAction" hidden><i data-icon="figures"></i><span>Gioca in due</span><small id="coopBadge">Wi-Fi</small><i data-icon="arrow"></i></button>
      <button id="homeTraining" class="menuAction"><i data-icon="training"></i><span>Training</span><i data-icon="arrow"></i></button>
      <button id="homeHeroes" class="menuAction"><i data-icon="figure"></i><span>Personaggio</span><small id="heroName"></small><i data-icon="arrow"></i></button>
      <button id="homeStore" class="menuAction"><i data-icon="shield"></i><span>Armeria</span><i data-icon="arrow"></i></button>
@@ -139,9 +143,9 @@
      <strong id="mateName">Compagno</strong><span id="mateInfo">Vita · 100%</span>
      <span class="mateTrack" aria-hidden="true"><b id="mateBar"></b></span>
      <div id="reviveMeter" hidden role="progressbar" aria-labelledby="reviveLabel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-      <strong id="reviveLabel">offrendo RAKI</strong>
+      <strong id="reviveLabel">Offri il rakì</strong>
       <span class="reviveTrack" aria-hidden="true"><b id="reviveBar"></b></span>
-      <small>Resta vicino</small>
+      <small id="reviveSeconds">Resta vicino · 2 s</small>
      </div>
     </div>
     <div class="roomRead"><span id="levelTag"></span><strong id="roomText">Casa</strong></div>
@@ -166,6 +170,10 @@
   <div id="topCenter">
    <div id="overdrive" role="status" hidden><span id="overdriveText"></span><span class="odRail" aria-hidden="true"><b id="overdriveBar"></b></span></div>
    <div id="banner" role="status" aria-live="polite" hidden></div>
+   <div id="lesson" hidden>
+    <span role="status" id="lessonTip"></span>
+    <button id="skipLesson" aria-label="Salta la guida" type="button">Salta</button>
+   </div>
   </div>
   <div id="reticle" aria-hidden="true"><span></span>
    <svg id="waveRing" viewBox="0 0 44 44" fill="none" focusable="false" data-step="0">
@@ -195,9 +203,9 @@
   </div>
   <div class="gunControls">
    <div class="gunSide">
-    <button id="adrenalineBtn" class="hudButton hudPill" hidden><i data-icon="life"></i><span id="adrenalineText">Adrenalina</span></button>
+    <button id="adrenalineBtn" class="hudButton hudPill" aria-label="Adrenalina" hidden><i data-icon="life"></i><span id="adrenalineText">Adrenalina</span></button>
     <button id="reloadBtn" class="hudButton hudPill" aria-label="Ricarica"><i data-icon="retry"></i><span>Ricarica</span><span class="moveTrack" hidden><b id="reloadBar"></b></span></button>
-    <button id="armsBtn" class="hudButton" aria-haspopup="dialog"><i data-icon="loadout"></i><span>Armi</span></button>
+    <button id="armsBtn" class="hudButton" aria-label="Armi" aria-haspopup="dialog"><i data-icon="loadout"></i><span>Armi</span></button>
    </div>
    <button id="fire" aria-label="Fuoco e mira">
     <i id="attackIcon" data-icon="aim"></i><span id="fireLabel">Fuoco</span>
@@ -228,5 +236,12 @@
  </section>
  <div id="notice" role="status" hidden></div>
 </div>
+<section id="reconnect" role="dialog" aria-modal="true" aria-labelledby="reconnectTitle" tabindex="-1" hidden>
+ <div class="connectionCard">
+  <h2 id="reconnectTitle">Riconnessione in corso</h2>
+  <p>Il tuo posto è riservato per altri <strong id="reconnectTime" role="timer">30 s</strong></p>
+  <button type="button" class="soft" id="leaveReconnect">Lascia la stanza</button>
+ </div>
+</section>
 <noscript>Attiva JavaScript per giocare a Ultimo Turno.</noscript>
 </body></html>

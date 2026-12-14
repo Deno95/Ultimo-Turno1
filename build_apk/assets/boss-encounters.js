@@ -10,7 +10,7 @@
     thrown_cash_and_gold_bricks:          ['gold','cashFan','goldFan'],
     explosive_money_briefcase:            ['case','casePair'],
     timed_explosive_packs_and_burst:       ['timed','burst','timedPair'],
-    menorah_candelabrum_fire:             ['fireFan','fire'],
+    ember_ceremony:                      ['fireFan','fire'],
     baal_fire_pillars_and_infernal_ring:  ['pillars','inferno'],
     rapid_pistol_and_gas_canisters:       ['burst','gas','burst','gas'],
     dual_knives_dash_and_fan_throw:       ['blades','dash','blades'],
@@ -91,12 +91,29 @@
     const ring=circle(glow(hue)),telegraph=mesh(stage,ball,e.duel?glow(hue,.78):hot),center=mesh(stage,ball,spark);
     telegraph.visible=center.visible=false;
     const pools=Object.create(null),shots=[];
+    // Distinguish projectiles from the green currency left on the floor.
+    const rejected=types.has('cash')?lit(0xe95041):null;
+    let stampMap=null,stamp=null,seal=null;
+    if(types.has('case')&&recipe.levelGlobalIndex===4&&typeof document!=='undefined'){
+      const label=document.createElement('canvas');
+      label.width=256;label.height=64;
+      const ctx=label.getContext('2d');
+      if(ctx){
+        ctx.fillStyle='#ffefd6';ctx.fillRect(0,0,256,64);
+        ctx.strokeStyle='#91242c';ctx.lineWidth=5;ctx.strokeRect(4,4,248,56);
+        ctx.fillStyle='#91242c';ctx.font='bold 34px sans-serif';ctx.textAlign='center';
+        ctx.fillText('APPROVATO',128,44,225);
+        stampMap=new T.CanvasTexture(label);stampMap.colorSpace=T.SRGBColorSpace;
+        stamp=mat(new T.MeshBasicMaterial({map:stampMap}));
+        seal=geo(new T.PlaneGeometry(.5,.125));
+      }
+    }
     function shape(type,root){
       switch(type){
         case 'cash':
           mesh(root,slab,bill,0,0,0,.49,.21,.24);
-          mesh(root,slab,band,0,0,0,.105,.224,.255);
-          mesh(root,slab,black,0,.12,0,.073,.01,.084);
+          mesh(root,slab,rejected,0,0,0,.087,.234,.28).rotation.z=.62;
+          mesh(root,slab,rejected,0,0,0,.087,.234,.28).rotation.z=-.62;
           break;
         case 'gold':
           mesh(root,slab,gold,0,0,0,.43,.175,.24);
@@ -106,6 +123,10 @@
           mesh(root,slab,metal,0,0,0,.61,.41,.19);
           mesh(root,slab,black,0,0,0,.62,.42,.045);
           mesh(root,slab,black,0,.246,0,.21,.036,.048);
+          if(stamp){
+            mesh(root,seal,stamp,0,-.012,.098).rotation.z=.16;
+            mesh(root,seal,stamp,0,-.012,-.098).rotation.set(0,Math.PI,.16);
+          }
           for(const d of [-1,1]){
             mesh(root,slab,silver,.09*d,.221,0,.034,.057,.048);
             mesh(root,slab,gold,.19*d,.17,.1,.066,.071,.022);
@@ -214,6 +235,10 @@
     if(wave)visuals.push(wave);
     for(const f of fields)visuals.push(f.root,f.halo);
     for(const s of shots)if(s.warning)visuals.push(s.warning);
+    // A fractured halo anticipates the second form. Existing visual snapshots
+    // carry its transform to the guest with the rest of the encounter.
+    const halo=second?mesh(stage,geo(new T.RingGeometry(.94,1,22,1,.46,PI-.92)),glow(0xff842a,.86)):null;
+    if(halo){halo.visible=false;visuals.push(halo)}
     const victims=partner?[host,partner]:[host];
     let fieldCursor=0,waveTime=-1,waveHit=0;
     function zone(x,y,z,isGas){
@@ -343,10 +368,9 @@
       if(e.slot)voiceAt=clock+5;
       else speak();
     }
-    let dash=0,lateShots=0,lateAt=0,armed=false,stopped=false;
+    let dash=0,lateShots=0,lateAt=0,armed=false,stopped=false,phaseWarning=false;
     function speak(){
       if(recipe.worldVoice){
-        // The entire world-end performance plays even across the Baal transformation.
         emit('bossSpeech',{actor:e.model,bossId:recipe.id,phase:e.phase,worldVoice:recipe.worldVoice,at:e.p});
         voiceAt=clock+(window.UTRoster.speechSeconds[recipe.worldVoice]||10)+12;
         speaking=true;return;
@@ -403,6 +427,17 @@
       if(stopped)return;
       player=target;
       clock+=dt;
+      if(second&&e.phase===1&&!phaseWarning&&e.hp<=e.maxHp*.65){
+        phaseWarning=true;
+        emit('banner',{text:'La maschera del Cerimoniere si incrina'});
+        emit('bossCast',{at:e.p,bossId:recipe.id});
+      }
+      if(phaseWarning&&e.phase===1){
+        halo.visible=true;
+        halo.position.set(e.p.x,e.p.y+e.eyeHeight-.045,e.p.z);
+        halo.rotation.y=e.yaw;
+        halo.scale.setScalar(.68+.045*Math.sin(clock*4.2));
+      }
       if(clock>=voiceAt)speak();
       shapePlayer.a.set(host.x,host.y+.26,host.z);
       shapePlayer.b.set(host.x,host.y+1.45,host.z);
@@ -442,6 +477,7 @@
       for(const o of shots)hide(o);
       for(const f of fields){f.left=0;f.root.visible=f.halo.visible=false}
       if(wave)wave.visible=false;
+      if(halo)halo.visible=false;
       if(notes){notes.count=0;for(const s of scraps)s.life=0}
       ring.visible=telegraph.visible=center.visible=armed=false;
       waveTime=-1;dash=lateShots=e.charge=e.swing=0;
@@ -450,6 +486,7 @@
     function transform(){
       if(!second||e.phase===2||stopped)return;
       clear(!!recipe.worldVoice);
+      emit('banner',{text:'Seconda fase · Baal'});
       pattern=second;sequence=voiceLine=0;next=clock+1.68;
       e.phase=2;e.scale=2.35;e.height=1.66*e.scale;e.radius=.27*e.scale;
       e.bossName=recipe.phase2.displayName;e.model.root.name=e.bossName;
@@ -472,6 +509,7 @@
       for(const instance of instances)instance.dispose();
       for(const g of geos)g.dispose();
       for(const m of mats)m.dispose();
+      stampMap?.dispose();
     }
     return {ring,shots,visuals,flutter,stepNotes,land,transform,update,enrage,stop,dispose};
   }

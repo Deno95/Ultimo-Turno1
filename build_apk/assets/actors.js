@@ -332,8 +332,56 @@
   diffuseColor.rgb*=1.08+folds+.26*fade-.47*border+.12*stitch;
   diffuseColor.rgb+=vec3(.055,.032,.009)*stitch*visible;
  `;
- function fabric(col,trim=false,ws=0,sy=0){
-  return mat('cloth'+col+trim+':'+ws+':'+sy,()=>{
+ // The jacket and armband use bind coordinates. They move with the skin,
+ // including on the low quality turntable and while the character rolls.
+ const wardrobe={
+  salo:`
+   vec3 clothPoint=fabricRest*garmentScale;
+   float xAbs=abs(clothPoint.x);
+   float openWidth=.027+.36*max(0.,clothPoint.y-1.23);
+   float lapel=xAbs-openWidth;
+   float frontPanel=smoothstep(.03,.095,clothPoint.z);
+   float sleeves=smoothstep(.155,.197,xAbs);
+   float ribbed=1.-smoothstep(1.104,1.116,clothPoint.y);
+   float shoulder=smoothstep(1.39,1.42,clothPoint.y+.29*xAbs);
+   float shell=max(max(sleeves,ribbed),shoulder);
+   vec3 wool=mix(diffuseColor.rgb,vec3(.015,.021,.029),shell);
+   float facing=frontPanel*(1.-smoothstep(-.009,.002,lapel));
+   diffuseColor.rgb=mix(wool,vec3(.038,.046,.054),facing);
+   float zipper=frontPanel*(1.-smoothstep(.002,.006,abs(lapel)));
+   float piping=sleeves*(1.-smoothstep(.004,.009,abs(clothPoint.y-1.345)));
+   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.96,.57,.17),max(zipper,piping));
+  `,
+  aaron:`
+   vec3 clothPoint=fabricRest*garmentScale;
+   float sleeve=smoothstep(.164,.182,clothPoint.x);
+   float cuff=abs(clothPoint.y-1.343+.13*(clothPoint.x-.2));
+   float band=sleeve*(1.-smoothstep(.032,.036,cuff));
+   float seam=smoothstep(.018,.021,cuff);
+   vec3 armband=mix(vec3(.94,.78,.42),vec3(.009,.013,.024),seam);
+   diffuseColor.rgb=mix(diffuseColor.rgb,armband,band);
+  `
+ };
+ function uniformGeometry(variant,ws,sy,hero){
+  const shirt=partGeometry(variant,'cloth',false,ws,sy);
+  if(hero!=='salo')return shirt;
+  return geo('cropped-jacket:'+variant+':'+ws+':'+sy,()=>{
+   const jacket=shirt.clone(),{position,normal}=jacket.attributes;
+   for(let i=0;i<position.count;i++){
+    const y=position.getY(i)/sy;
+    if(y<1.07)continue;
+    const x=position.getX(i)/ws;
+    const shoulder=T.MathUtils.smoothstep(y,1.24,1.39)*T.MathUtils.smoothstep(Math.abs(x),.094,.171);
+    const thickness=.007+.017*shoulder+.004*mound(y-1.16,.045);
+    position.setXYZ(i,position.getX(i)+normal.getX(i)*thickness,
+     position.getY(i)+normal.getY(i)*thickness,position.getZ(i)+normal.getZ(i)*thickness);
+   }
+   jacket.computeBoundingSphere();
+   return jacket;
+  })
+ }
+ function fabric(col,trim=false,ws=0,sy=0,hero=null){
+  return mat('cloth'+col+trim+':'+ws+':'+sy+':'+hero,()=>{
    const m=new T.MeshStandardMaterial({
     color:col,roughness:.92,metalness:.03,
     normalMap:texture('cloth-normal',false),
@@ -345,12 +393,16 @@
    m.onBeforeCompile=shader=>{
     shader.vertexShader='varying vec3 fabricRest;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nfabricRest=position;');
     shader.fragmentShader='varying vec3 fabricRest;\n'+shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\nfloat nearThreads=1.-smoothstep(.3,1.,fwidth(fabricRest.y)*270.);float threads=sin(fabricRest.x*870.)*cos(fabricRest.y*850.);diffuseColor.rgb*=1.+threads*.036*nearThreads;');
-    if(ws){
+    if(wardrobe[hero]){
+     shader.uniforms.garmentScale={value:v(1/ws,1/sy,1/ws)};
+     shader.fragmentShader='uniform vec3 garmentScale;\n'+shader.fragmentShader
+      .replace('#include <color_fragment>','#include <color_fragment>\n'+wardrobe[hero]);
+    }else if(ws){
      shader.uniforms.jeanScale={value:v(1/ws,1/sy,1/ws)};
      shader.fragmentShader='uniform vec3 jeanScale;\n'+shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+denimShading);
     }
    };
-   m.customProgramCacheKey=()=>ws?'denim-seams':'jersey';
+   m.customProgramCacheKey=()=>wardrobe[hero]?'uniform-'+hero:ws?'denim-seams':'jersey';
    return m
   })
  }
@@ -722,10 +774,10 @@
    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('color',new T.Float32BufferAttribute(cs,3));g.setIndex(idx);g.computeVertexNormals();return g
   })
  }
- function eagleDecalGeometry(variant,ws=1,sy=1){
-  return geo('eagleDecal:'+variant+':'+ws+':'+sy,()=>{
+ function eagleDecalGeometry(variant,ws=1,sy=1,hero=null){
+  return geo('eagleDecal:'+variant+':'+ws+':'+sy+':'+hero,()=>{
    // Reuse the exact shirt triangles and skinning weights, including twists during a roll.
-   const shirt=partGeometry(variant,'cloth',false,ws,sy),a=shirt.attributes;
+   const shirt=uniformGeometry(variant,ws,sy,hero),a=shirt.attributes;
    const panel=shirt.groups.find(group=>group.materialIndex===0),idx=shirt.index.array;
    const p=[],n=[],uv=[],ji=[],jw=[],faces=[],seen=new Map();
    const span=.255*ws,center=1.307*sy,half=span*.5;
@@ -867,12 +919,18 @@
    look.whiteHair=recipe.hairStyle==='wavy_white';
   }
   const col=look.shirtColor||colors[look.shirt];
+  const trim=look.hero==='salo'?'#171c24':new T.Color(col).multiplyScalar(.69).getStyle();
+  const posture=look.hero==='salo'?.105:look.hero==='aaron'?-.041:0;
+  const strideRate=look.hero==='salo'?1.055:look.hero==='edo'?.972:1;
   const clothMats=zombie?zombieMaterial(boss?.outfitId||boss?.id||code):
    knight?[fabric('#421823'),fabric('#30272a'),fabric('#2c1e19',true),fabric('#221c1b',true)]:
-   [fabric(col),fabric('#334554',false,female?0:widthScale,scaleY),fabric(new T.Color(col).multiplyScalar(.69).getStyle(),true),fabric('#273644',true)];
+   [wardrobe[look.hero]?fabric(col,false,widthScale,scaleY,look.hero):fabric(col),
+    fabric('#334554',false,female?0:widthScale,scaleY),fabric(trim,true),fabric('#273644',true)];
   const bodyMat=zombie?[clothMats,portrait]:skinMaterial(sex,look.skin);
   for(const [type,material] of [['body',bodyMat],['cloth',clothMats]]){
-   const g=partGeometry(variant,type,zombie,widthScale,scaleY),m=new T.SkinnedMesh(g,material);m.name=type;
+   const g=type==='cloth'&&look.hero?uniformGeometry(variant,widthScale,scaleY,look.hero):
+    partGeometry(variant,type,zombie,widthScale,scaleY);
+   const m=new T.SkinnedMesh(g,material);m.name=type;
    model.add(m);m.bind(skeleton);m.castShadow=true;m.receiveShadow=true;
    if(boss?.phase2)m.userData.phaseMaterials=type==='body'?[zombieMaterial('baal'),zombieMaterial('baal',true)]:[zombieMaterial('baal')];
    // Animated bounds cover a lowered torso, a horizontal defeat and an outstretched hand.
@@ -886,12 +944,16 @@
     return new T.MeshStandardMaterial({map,alphaTest:.42,roughness:.94,metalness:0,
      polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
    });
-   const decal=new T.SkinnedMesh(eagleDecalGeometry(variant,widthScale,scaleY),eagleMat);
+   const decal=new T.SkinnedMesh(eagleDecalGeometry(variant,widthScale,scaleY,look.hero),eagleMat);
    decal.name='eagle-decal';model.add(decal);decal.bind(skeleton);decal.receiveShadow=true;
    decal.boundingSphere=new T.Sphere(v(0,.82,0),1.52);
   }
-  if(look.hero)bones.spine.add(new T.Mesh(collarGeometry(variant,widthScale,scaleY),plain('#84111a',.91)));
-  if(!zombie&&look.goldChain){
+  if(look.hero){
+   const collar=new T.Mesh(collarGeometry(variant,widthScale,scaleY),plain(look.hero==='salo'?'#141c22':'#84111a',.91));
+   if(look.hero==='salo')collar.scale.set(1.08,1.025,1.09);
+   bones.spine.add(collar);
+  }
+  if(!zombie&&look.goldChain&&(!look.hero||look.hero==='edo')){
    const goldMat=mat('gold-chain-mat',()=>new T.MeshStandardMaterial({color:0xffcf40,emissive:0x301b01,metalness:.91,roughness:.215}));
    const chain=new T.Mesh(necklaceGeometry(variant,widthScale,scaleY),goldMat);
    chain.name='gold-chain';chain.castShadow=true;bones.spine.add(chain);
@@ -903,7 +965,7 @@
   const mouthWeights=!zombie&&!female?model.getObjectByName('body').morphTargetInfluences:null;
   const mouthRig=mouthWeights?speechMouth(bones.head,d,widthScale,scaleY,mouthWeights[0]):null;
   const mouthDepth=mouthRig?.position.z;
-  const shoeMat=knight?plain('#281f1b',.64):zombie?plain(boss?.footwear==='white_adidas_3stripes'?'#ffffff':'#211f21',.54):
+  const shoeMat=knight?plain('#281f1b',.64):zombie?plain('#211f21',.54):
    mat('sneakers',()=>new T.MeshStandardMaterial({vertexColors:true,roughness:.8,side:T.DoubleSide}));
   for(const side of ['L','R']){const shoe=new T.Mesh(knight||zombie||female?shoeGeometry(variant,side,widthScale,scaleY):trainerGeometry(side,widthScale,scaleY),shoeMat);bones['foot'+side].add(shoe);shoe.castShadow=true}
   const enemyRig=zombie?window.UTEnemyRigs.create({T,geo,mat,plain,bones,boss,
@@ -1101,10 +1163,10 @@
    // Legs retain their own orientation. Split the sight turn across the spine, neck and head.
    const gaitTwist=upper.swing*effort;
    bones.spine.rotation.order='YXZ';
-   bones.spine.rotation.set(.022+upper.drive*.025-pitch*.40-.036*visualKick,
+   bones.spine.rotation.set(.022+posture+upper.drive*.025-pitch*.40-.036*visualKick,
     turn*.59-bones.hips.rotation.y*.76-.023*gaitTwist,-.016*turn-.018*visualKick,'YXZ');
-   bones.neck.rotation.set(-.018-pitch*.16,turn*.16,0,'YXZ');
-   bones.head.rotation.set(-.016-pitch*.29+.006*upper.idle,turn*.20,.007*upper.swing,'YXZ');
+   bones.neck.rotation.set(-.018-posture*.57-pitch*.16,turn*.16,0,'YXZ');
+   bones.head.rotation.set(-.016-posture*.43-pitch*.29+.006*upper.idle,turn*.20,.007*upper.swing,'YXZ');
    bones.spine.rotation.x+=upper.hurtFront*.17;
    bones.spine.rotation.z-=upper.hurtSide*.23;
    bones.neck.rotation.x-=upper.hurtFront*.045;
@@ -1360,7 +1422,7 @@
    // A compact jog and a shuffle have shorter steps than a full sprint. Shorten the
    // contact time across the body and keep the extra reach along the line of travel.
    const jogRate=.49+.56*Math.sqrt(footSpeed)+.083*footSpeed+.22*shuffle+.08*run;
-   const cadence=((zombie?npcRate:jogRate)/Math.sqrt(anatomyScale))*animRate;
+   const cadence=((zombie?npcRate:jogRate*strideRate)/Math.sqrt(anatomyScale))*animRate;
    const stance=zombie?.60-.235*run-.079*shuffle:.60-.176*run-.14*shuffle;
    const stride=footSpeed/Math.max(.45,cadence);
    const lead=stride*stance*mix(.46-(zombie?.135:.050)*run,.5,lateral), directionRoll=clamp(ahead,-1,1);
@@ -1591,10 +1653,10 @@
    }else{
     const high=clamp(Number.isFinite(state.impactHeight)?state.impactHeight:.62,0,1);
     const bend=flinch*(.13+.16*high);
-    bones.spine.rotation.set(.014+.028*drive+(zombie?.10:0)-.16*fall+fallZ*bend,
+    bones.spine.rotation.set(.014+posture+.028*drive+(zombie?.10:0)-.16*fall+fallZ*bend,
      -swing*.101*effort+fallX*flinch*.12,(zombie?.046*idle:0)-fallX*bend,'YXZ');
-    bones.neck.rotation.set(-.018+(zombie?.045:0)+fallZ*flinch*.10,0,(zombie?off*1.2:0)-fallX*flinch*.09,'YXZ');
-    bones.head.rotation.set(-.024+.018*idle+(zombie?.043*Math.sin(elapsed*factor+variation):0)+fallZ*bend*.43,
+    bones.neck.rotation.set(-.018-posture*.57+(zombie?.045:0)+fallZ*flinch*.10,0,(zombie?off*1.2:0)-fallX*flinch*.09,'YXZ');
+    bones.head.rotation.set(-.024-posture*.43+.018*idle+(zombie?.043*Math.sin(elapsed*factor+variation):0)+fallZ*bend*.43,
      zombie?.077*Math.sin(elapsed*.83+variation):-.023*swing*effort,-off-fallX*bend*.45,'YXZ');
     applyHeadTaunt();
     // Overhead claw: the leading arm cocks high behind the head, then rips down
@@ -1613,6 +1675,11 @@
      const creep=zombie?(side==='L'?.42:.67)+.075*Math.sin(elapsed*factor+variation+sign):0;
      let ax=-creep+phase*effort*(zombie?.36:.68)+.30*fall,ay=sign*(zombie?.10:.02),az=sign*(.095+Math.abs(phase)*.045*effort+.16*fall);
      let fx=-.22-.57*drive+(zombie?-.20+.09*phase:0),hx=zombie?.18+.09*phase:.04;
+     if(look.hero==='salo'){
+      fx-=.19;az+=sign*.055;
+     }else if(look.hero==='aaron'&&side==='L'){
+      az+=.075;fx-=.085;
+     }
      if(claw>0){
       if(side===lead){
        ax=ax*rest-2.95*cock-.08*slash;ay=ay*rest+sign*(.18*cock-.28*slash);az=az*rest+sign*(.48*cock-.22*slash);

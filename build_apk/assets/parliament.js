@@ -717,7 +717,8 @@ function build({T,clock,stage,H,paint,ROOM,STONE,zone,point,location,foodSites,s
   room(name,x-3,x+3,mid-length/2,mid+length/2,y);
   floor(x-3,x+3,mid-length/2,mid+length/2,y,high?'#7b573b':'#9f8560',true,'floor_teak');
   portals('z',s*22,mid-length/2,mid+length/2,[[mid,y]],true,cream,7.3,3.24);
-  sign(0,name,s*21.78,y+3.44,mid,-s*PI/2,2.65);
+  const press=name==='Sala stampa'||name==='Archivio';
+  sign(0,name,s*21.78,y+3.44,mid,-s*PI/2,press?3.62:2.65);
   if(high){
    for(const end of [-1,1]){
     for(let i=0;i<5;i++){
@@ -907,7 +908,13 @@ function build({T,clock,stage,H,paint,ROOM,STONE,zone,point,location,foodSites,s
   for(const s of [-1,1]){
    for(const x of [3.7,10,16.3,22.6])column(x*s,0,-18.42,7.22,.71);
   }
-  sign(0,'Galleria alta',0,4.90,-18.32,PI,4.42);
+  sign(0,'Galleria alta',0,upper+4.94,-18.32,PI,4.42);
+  sign(0,'A  /  Sala stampa',-9.8,4.92,18.34,0,4.12);
+  sign(0,'B  /  Salone rosso',9.8,4.92,18.34,0,4.12);
+  for(const s of [-1,1]){
+   const color=s<0?'#fac673':'#83c6fe';
+   for(const dx of [-1.96,1.96])b(color,s*9.8+dx,2.04,18.29,.085,3.98,.08,'beacon');
+  }
  }
  hall();if(wings)wing();if(outside)street();
  // Collision neighbourhoods include the widest boss radius. They reference

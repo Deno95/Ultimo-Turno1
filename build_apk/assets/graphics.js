@@ -68,5 +68,28 @@
    raf(step);
   });
  }
- host.UTGraphics={preference,ceiling,limit,adapt,classify,sample,profiles};
+ // Bounded histogram of frame durations. Read only on request, never upload.
+ function frameMeter(){
+  const buckets=new Uint32Array(1002);
+  let frames=0,elapsed=0,slow=0,longest=0;
+  function reset(){
+   buckets.fill(0);
+   frames=elapsed=slow=longest=0;
+  }
+  function push(ms){
+   if(!Number.isFinite(ms)||ms<=0)return;
+   frames++;elapsed+=ms;
+   longest=Math.max(longest,ms);
+   if(ms>40)slow++;
+   buckets[Math.min(1001,Math.ceil(ms))]++;
+  }
+  function summary(){
+   let n=0,p95=0;
+   while(n<frames*.95&&p95<1001)n+=buckets[++p95];
+   return {frames,seconds:elapsed/1000,fps:frames?1000*frames/elapsed:0,
+    p95Ms:p95,over40Ms:slow,worstMs:longest};
+  }
+  return {push,reset,summary};
+ }
+ host.UTGraphics={frameMeter,preference,ceiling,limit,adapt,classify,sample,profiles};
 })(typeof window==='undefined'?globalThis:window);

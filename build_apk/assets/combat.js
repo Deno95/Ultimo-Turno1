@@ -3,7 +3,14 @@
   'use strict';
   const MAX_PROPS=8, AMBUSH_RANGE=3.4, RISE=.45, WALL_RISE=.36, MUTATION=1.35;
   const levels = [10, 20, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80];
-  const coopQuota=level=>Math.round(levels[level-1]*1.2);
+  const profile = window.UTProfile;
+  const variantName = () => profile.read('turno.finale','A');
+  const quota = (level, variant = variantName()) => level === 13 && variant === 'B' ? 48 : levels[level-1];
+  const coopQuota = (level, variant) => Math.round(quota(level, variant) * 1.2);
+  // Selection screens keep this reference while the settings panel is open.
+  const menuLevels = levels.slice();
+  Object.defineProperty(menuLevels,12,{get:()=>quota(13),enumerable:true});
+  Object.freeze(menuLevels);
   // The guidance and the host's rescue timer must agree, including stairs
   // and solid objects. The caller supplies two reusable scratch points.
   function reviveStatus(world,a,b,from,to){
@@ -15,7 +22,7 @@
   function seeded(seed){let x=(Math.abs(Math.floor(seed))%2147483646)+1;return ()=>{x=x*16807%2147483647;return (x-1)/2147483646}}
   const rounded=n=>Math.round(n*100)/100;
   const pickupSeed=(world,level,training=false)=>level*29389+(training?401:0)+String(world.kind||'').length*213+19*(world.rooms?.length||1);
-  const MAX_BOSSES=2,MAX_DROPS=coopQuota(levels.length)+MAX_BOSSES+MAX_PROPS/2;
+  const MAX_BOSSES=2,MAX_DROPS=coopQuota(levels.length,'A')+MAX_BOSSES+MAX_PROPS/2;
   // Base guns keep an endless reserve. Purchased guns (price>0) carry a finite
   // reserve; pen = how many zombies one round can pass through and still hurt.
   const kit = {
@@ -61,51 +68,34 @@
   const amount=n=>Number.isFinite(+n)?Math.min(Number.MAX_SAFE_INTEGER,Math.max(0,Math.floor(+n))):0;
   for(const id of SHOP_WEAPONS)kit[id].price*=LEK;
   for(const accessory of Object.values(ACCESSORIES))accessory.price*=LEK;
-  const economy=(()=>{
-    const load=(k,f)=>{try{const raw=localStorage.getItem('turno.'+k);return raw?JSON.parse(raw):f}catch(e){return f}};
-    const save=(k,v)=>{try{localStorage.setItem('turno.'+k,JSON.stringify(v))}catch(e){}};
-    const ownedRaw=load('owned',[]),upRaw=load('upgrades',[]);
-    try{localStorage.removeItem('turno.akUnlocked');localStorage.removeItem('turno.pistolKills')}catch(e){}
-    // A separate storage key avoids ever multiplying a migrated balance twice.
-    // Keep legacy numeric balances. Once purchased, write the hero and
-    // balance in the same storage operation so a failed save costs nothing.
-    const wallet=load('lek',null),paid=wallet?.hero==='skanderbeg';
-    const savedLek=paid?wallet.balance:wallet;
-    const data={
-      skanderbeg:paid,points:amount(savedLek??(amount(load('points',0))*LEK)),
-      owned:Array.isArray(ownedRaw)?ownedRaw.filter(id=>SHOP_WEAPONS.includes(id)):[],
-      upgrades:Array.isArray(upRaw)?upRaw.filter(id=>ACCESSORIES[id]?.scope==='perm'):[],
-      adrenaline:Math.max(0,Math.min(2,Math.floor(Number(load('adrenaline',0))||0)))
-    };
-    if(savedLek===null)save('lek',data.points);
-    const record=balance=>({hero:'skanderbeg',balance});
-    const setBalance=n=>{data.points=amount(n);save('lek',data.skanderbeg?record(data.points):data.points);return data.points};
-    return {
-      format:n=>lekDigits.format(amount(n))+' Lek',
-      get points(){return data.points},get owned(){return data.owned.slice()},get adrenaline(){return data.adrenaline},
-      get akUnlocked(){return false},get pistolKills(){return 0},
-      ownsHero:id=>id==='skanderbeg'&&data.skanderbeg,
-      buyHero(id,price){
-        if(id!=='skanderbeg'||price!==7000*LEK)return {ok:false,message:'Personaggio non disponibile.'};
-        if(data.skanderbeg)return {ok:true};
-        if(data.points<price)return {ok:false,message:'Lek insufficienti.'};
-        const balance=data.points-price;
-        try{localStorage.setItem('turno.lek',JSON.stringify(record(balance)))}
-        catch(_){return {ok:false,message:'Salvataggio non riuscito. Nessun addebito.'}}
-        data.points=balance;data.skanderbeg=true;
-        return {ok:true};
-      },
-      owns:id=>data.owned.includes(id),has:id=>data.upgrades.includes(id),
-      addPoints(n){return setBalance(data.points+amount(n))},
-      setPoints:setBalance,
-      spend(n){if(!Number.isSafeInteger(n)||n<=0||data.points<n)return false;setBalance(data.points-n);return true},
-      grantWeapon(id){if(SHOP_WEAPONS.includes(id)&&!data.owned.includes(id)){data.owned.push(id);save('owned',data.owned)}},
-      grantUpgrade(id){if(ACCESSORIES[id]?.scope==='perm'&&!data.upgrades.includes(id)){data.upgrades.push(id);save('upgrades',data.upgrades)}},
-      setAdrenaline(n){data.adrenaline=Math.max(0,Math.min(2,n|0));save('adrenaline',data.adrenaline)},
-      reset(){for(const k of ['points','lek','owned','upgrades','adrenaline','akUnlocked','pistolKills'])try{localStorage.removeItem('turno.'+k)}catch(e){}
-        Object.assign(data,{points:0,skanderbeg:false,owned:[],upgrades:[],adrenaline:0})}
-    };
-  })();
+  const ledgerKey = 'turno.ledger';
+  let ledger = profile.read(ledgerKey);
+  ledger.owned = ledger.owned.filter(id => SHOP_WEAPONS.includes(id));
+  ledger.upgrades = ledger.upgrades.filter(id => ACCESSORIES[id]?.scope === 'perm');
+  function commitLedger(changes) {
+    const next = {...ledger, ...changes};
+    if (!profile.write(ledgerKey,next)) return false;
+    ledger = next;
+    return true;
+  }
+  const saveFailed = 'Salvataggio non riuscito. Nessun addebito.';
+  const economy = Object.freeze({
+    format:n=>lekDigits.format(amount(n))+' Lek',
+    get points(){return ledger.points},
+    get owned(){return ledger.owned.slice()},
+    get adrenaline(){return ledger.adrenaline},
+    get akUnlocked(){return false},
+    get pistolKills(){return 0},
+    ownsHero:id=>id==='skanderbeg' && ledger.skanderbeg,
+    buyHero(id, price) {
+      if (id !== 'skanderbeg' || price !== 7000*LEK) return {ok:false,message:'Personaggio non disponibile.'};
+      if (ledger.skanderbeg) return {ok:true};
+      if (ledger.points < price) return {ok:false,message:'Lek insufficienti.'};
+      return commitLedger({points:ledger.points-price,skanderbeg:true}) ? {ok:true} : {ok:false,message:saveFailed};
+    },
+    owns:id=>ledger.owned.includes(id),
+    has:id=>ledger.upgrades.includes(id)
+  });
   // Catalogue for the store UI. Prices and texts are read-only copies.
   const shopStats=id=>({damage:kit[id].power*(kit[id].pellets||1),rpm:Math.round(60/kit[id].wait),
     clip:kit[id].capacity,reserve:kit[id].reserve,pen:kit[id].pen||1});
@@ -132,16 +122,22 @@
     }
     return list;
   }
+  let lastConsumablePurchase = -Infinity;
   function purchase(id,match){
     const status=storeStatus(match)[id];
     if(!status)return {ok:false,msg:'Articolo sconosciuto'};
     if(match?.finished)return {ok:false,msg:'Partita terminata'};
     if(status.state==='match')return {ok:false,msg:'Disponibile in partita'};
     if(status.state!=='buy')return {ok:false,msg:status.state==='owned'?'Già posseduto':status.state==='max'?'Hai già il massimo':'Già attivo'};
-    if(!economy.spend(status.price))return {ok:false,msg:'Lek insufficienti'};
-    if(kit[id])economy.grantWeapon(id);
-    else if(id==='adrenaline')economy.setAdrenaline(economy.adrenaline+1);
-    else if(ACCESSORIES[id].scope==='perm')economy.grantUpgrade(id);
+    if (ledger.points < status.price) return {ok:false,msg:'Lek insufficienti'};
+    const changes = {points:ledger.points-status.price};
+    if (kit[id]) changes.owned = [...ledger.owned,id];
+    else if (id === 'adrenaline') {
+      if (performance.now() - lastConsumablePurchase < 350) return {ok:false,msg:'Acquisto già registrato.'};
+      changes.adrenaline = ledger.adrenaline + 1;
+    } else if (ACCESSORIES[id].scope === 'perm') changes.upgrades = [...ledger.upgrades,id];
+    if (!commitLedger(changes)) return {ok:false,msg:saveFailed};
+    if (id === 'adrenaline') lastConsumablePurchase = performance.now();
     return {ok:true};
   }
   const library=window.ARCADE_BODIES.zombies;
@@ -153,7 +149,7 @@
   // use the same body envelope in a standing pose.
   // Keep the winning fallback capsule valid throughout a ray query, even
   // with the final co-op quota, two bosses, 30 resting bodies and eight props.
-  const standingPool=Array.from({length:coopQuota(levels.length)+MAX_BOSSES+30+MAX_PROPS},()=>[
+  const standingPool=Array.from({length:coopQuota(levels.length,'A')+MAX_BOSSES+30+MAX_PROPS},()=>[
     {zone:'torso',a:new THREE.Vector3(),b:new THREE.Vector3(),r:.24},
     {zone:'head',a:new THREE.Vector3(),b:new THREE.Vector3(),r:.15}]);
   let standingIndex=0;
@@ -289,7 +285,7 @@
     g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(indices);
     return g;
   }
-  function createPickups(world,group,start,level,collect,siteRandom,lootRandom,groundFoot) {
+  function createPickups(world,group,start,level,collect,siteRandom,lootRandom,groundFoot,credit) {
     const geometries={box:new THREE.BoxGeometry(1,1,1),ring:new THREE.RingGeometry(.24,.29,32)};
     const materials={},items=[];
     const atlas=typeof document==='undefined'?null:new THREE.TextureLoader().load('world-media/food.webp');
@@ -313,7 +309,7 @@
       // One slot per defeated foe, including both items. A normal stage never
       // wraps (at most 96 regular enemies, four ambushes and two bosses).
       const slot=slots[cursor],p=enemy.p;
-      if(slot.value)economy.addPoints(slot.value);
+      if(slot.value && !credit(slot.value))return;
       cursor=(cursor+1)%cap;
       const floor=groundFoot(p.x,p.z,p.y),roll=lootRandom(),kind=Math.floor(lootRandom()*foods.length);
       slot.x=p.x;slot.z=p.z;slot.y=Number.isFinite(floor)&&Math.abs(floor-p.y)<.8?floor:p.y;
@@ -327,8 +323,8 @@
       batch.setMatrixAt(batch.count++,stamp.matrix);
     }
     function sweep(){
-      let n=0;for(const slot of slots){n+=slot.value;slot.value=0}
-      if(n)economy.addPoints(n);
+      const n = slots.reduce((sum,slot)=>sum+slot.value,0);
+      if (n && credit(n)) for (const slot of slots) slot.value=0;
     }
     function takeDrop(slot,who){
       if(!who||who.hp<=0||Math.abs(who.y-slot.y)>.85||flat(slot,who)>1.36||!accessible(slot,who))return;
@@ -534,9 +530,25 @@
       list:loot.list,ammo:boxes.list,dispose(){loot.dispose();boxes.dispose()}};
   }
 
-  function create({scene, world, player, getPlayerBody, partner, getPartnerBody, mode, level=1, effect, playZombieVoice, onChange, onFinish, ambushSeed}) {
+  function create({scene, world, player, getPlayerBody, partner, getPartnerBody, mode, level=1, effect, playZombieVoice, onChange, onFinish, ambushSeed, trial=false, variant=variantName(), openingDelay=0}) {
     level = clamp(Math.floor(level) || 1, 1, levels.length);
     const training=mode==='training',coop=mode==='coop';
+    trial = !!trial && training;
+    if (trial) player.sword = true;
+    const soloWallet = !trial && !coop;
+    const startingLek = soloWallet ? economy.points : 0;
+    let earnedLek = 0, retryCreditAfter = 0;
+    function credit(value) {
+      if (!soloWallet || age < retryCreditAfter) return false;
+      const before = ledger.points;
+      if (!commitLedger({points:amount(before+value)})) {
+        // A pickup remains on the ground until a successful commit.
+        retryCreditAfter = age + 2;
+        return false;
+      }
+      earnedLek += ledger.points - before;
+      return true;
+    }
     if(coop){
       const map=level<=3?'house':level<=6?'ship':level<=9?'office':'parliament';
       if(world.kind!==map||partner===player||!validPoint(partner))
@@ -549,7 +561,7 @@
     const available = ['pistol'];
     // Both co-op inventories start equally, independent of either campaign.
     if(coop)available.push(...SHOP_WEAPONS.slice(0,Math.floor(level/2)));
-    else for(const id of economy.owned)if(id!=='launcher'&&!available.includes(id))available.push(id);
+    else if(!trial)for(const id of economy.owned)if(id!=='launcher'&&!available.includes(id))available.push(id);
     const runnerRng=seeded((training?313:level*4217)+String(world.kind||'').length*97+(world.rooms?.length||1)*53);
     const runnerBag=(()=>{
       let bag=[],idx=0,cycle=0;
@@ -584,7 +596,15 @@
     const clawDamage = training ? 10 : Math.round(10*Math.pow(1.12,tier));
     const swingTime = .62/Math.pow(1.035,tier), swingRest = .78/Math.pow(1.04,tier), STRIKE = .55, CLAW_REACH = 1.22;
     const maxCorpses = 30;
-    let total=training?0:coop?coopQuota(level):levels[level-1];
+    let total=training?0:coop?coopQuota(level,variant):quota(level,variant);
+    let openingUntil = level===1 && !training && Number.isFinite(openingDelay) ? Math.max(0,openingDelay) : 0;
+    let eliteIntroduced = false;
+    function skipOpening() {
+      if (openingUntil <= age) return false;
+      openingUntil = 0;
+      nextSpawn = 0;
+      return true;
+    }
     const waveSize=training?5:Math.ceil(total/(level<3?2:level<6?3:4));
     let waveEnd=Math.min(total,waveSize);
     const lift=world.lift;
@@ -611,7 +631,7 @@
       return {owner,guest,magazines,activeWeapon:owner.sword?'sword':'pistol',lastStandard:'pistol',lastInfinite:'pistol',
         sword:!!owner.sword,slash:3,slashProgress:-1,slashYaw:0,struck:new Set(),sheathed:'pistol',
         lastFinite:available.find(finiteGun)||null,odPrev:'pistol',specialAmmo:0,shotWait:0,
-        pickupSerial:0,lastPickup:null,pickupFood:null,pickupGain:0,personalKills:0,tauntKills:0};
+        pickupSerial:0,lastPickup:null,pickupFood:null,pickupGain:0,personalKills:0,rescues:0,tauntKills:0};
     }
     const host=inventory(player,false),mate=coop?inventory(partner,true):null;
     const inventories=coop?[host,mate]:[host];
@@ -625,6 +645,7 @@
     // Stage caps are cumulative and independent of wave size. Nothing from
     // the next stage can enter the current one before the actual crossing.
     function spawnLimit(){
+      if(age<openingUntil)return 0;
       if(training)return waveEnd;
       if(lift&&(lift.riding||world.sectorAt(waveAnchor())!==sectors[stage]))return spawned;
       return Math.min(waveEnd,quotas[stage]);
@@ -647,12 +668,12 @@
       const bonus=owner.heroBonus;
       return bonus===.03||bonus===.06?1+bonus:1;
     }
-    const reloadTime=id=>kit[id].reload*(!coop&&economy.has('speed')?.75:1);
+    const reloadTime=id=>kit[id].reload*(soloWallet&&economy.has('speed')?.75:1);
     function reloadProgress(m){
       return m&&m.duration>0&&m.until>age?clamp(1-(m.until-age)/m.duration,0,1):-1;
     }
-    const maxReserve=id=>Math.round((kit[id].maxReserve||0)*(!coop&&economy.has('belt')?1.5:1));
-    const spreadFactor=()=>!coop&&economy.has('laser')?.5:1;
+    const maxReserve=id=>Math.round((kit[id].maxReserve||0)*(soloWallet&&economy.has('belt')?1.5:1));
+    const spreadFactor=()=>soloWallet&&economy.has('laser')?.5:1;
     const overdriving=gear=>overdrive>0&&gear.activeWeapon==='launcher';
     const npcs=[], targets=[], marker=new THREE.Group(), pools=new Map(), corpses=[];
     let targetHits=0,lastFallUntil=0;
@@ -662,7 +683,7 @@
     let cuts=host.sword||mate?.sword?window.UTSwordFX?.create(scene,world,fx):null;
     let waveFX=host.sword||mate?.sword?window.UTWaveFX?.create(scene,world,fx):null;
     function setSword(on){
-      if(coop||finished)return false;
+      if(coop||trial||finished)return false;
       if(host.sword===on)return true;
       if(bulletCam.active)return false;
       host.sword=player.sword=on;
@@ -752,7 +773,7 @@
         }
         const factor=heroFactor(owner);
         const maxSpeed=factor*(attacking ? .52 : 1)*(2.10+.75*Math.max(0,forward)+.30*Math.min(0,forward))*
-          (!coop&&economy.has('speed')?1.3:1)*(m.sprinting?SPRINT_FACTOR:1);
+          (soloWallet&&economy.has('speed')?1.3:1)*(m.sprinting?SPRINT_FACTOR:1);
         const speed=!canMove||magnitude<=.06?0:maxSpeed*Math.pow((magnitude-.06)/.94,1.28);
         const dvx=dx*speed-owner.vx,dvz=dz*speed-owner.vz;
         const change=Math.min(1,dt*factor*(speed?8.8:12.5)/Math.max(.00001,Math.hypot(dvx,dvz)));
@@ -833,7 +854,8 @@
       const gear=who===partner?mate:host;
       if(gear.sword&&kind!=='health'&&kind!=='lek')return false;
       if(kind==='lek'){
-        economy.addPoints(value);gear.pickupGain=value;
+        if (!credit(value)) return false;
+        gear.pickupGain=value;
       }else if(kind==='health'){
         if(who.hp>=who.maxHp||who.hp<=0)return false;
         const before=who.hp;
@@ -853,7 +875,7 @@
       }
       gear.pickupSerial++;gear.lastPickup=kind;gear.pickupFood=food;
       emit('pickup',{partner:gear.guest,kind,food,gain:gear.pickupGain,hp:who.hp,at:{x:p.x,y:p.y,z:p.z}});notify();return true;
-    },seeded(lootSeed+107),seeded(lootSeed+589),groundFoot);
+    },seeded(lootSeed+107),seeded(lootSeed+589),groundFoot,credit);
     function finiteTotal(gear) {
       let n=0;for(const id of available)if(finiteGun(id)){const m=gear.magazines[id];n+=m.rounds+m.reserve}return n;
     }
@@ -884,12 +906,15 @@
         mateHp:partner?.hp||0,down:coop&&player.hp<=0,mateDown:coop&&partner.hp<=0,
         revive:coop&&player.hp<=0?reviveTime/2:0,mateRevive:coop&&partner.hp<=0?reviveTime/2:0,
         personalKills,mateKills:other?.personalKills||0,mateWeapon:other?.activeWeapon,
+        rescues:gear.rescues,mateRescues:other?.rescues||0,
+        earnedLek,spentLek:soloWallet?Math.max(0,startingLek+earnedLek-economy.points):0,
+        trial,trialSeconds:trial?Math.max(0,Math.ceil(45-age)):null,
         mateAmmo:other?.activeWeapon==='shotgun'?other.specialAmmo:mateMag?.rounds||0,mateReload:coop?reloadProgress(mateMag):-1,
         ammo:activeWeapon==='shotgun'?specialAmmo:mag?mag.rounds:0,
         reserve:gear.sword||activeWeapon==='shotgun'?0:endless?Infinity:mag.reserve,ammoTable,
-        armor,points:coop?0:economy.points,pointsGain,akUnlocked:!gear.sword&&ak47UnlockedInStage,akKills:gear.sword?0:stagePistolKills,
-        overdrive,overdriveIn:Math.max(0,OVERDRIVE_EVERY-odClock),adrenaline:coop?0:economy.adrenaline,bulletTime,
-        laser:!gear.sword&&!coop&&economy.has('laser'),hollow:!gear.sword&&hollow,finiteAmmo:gear.sword?0:finiteTotal(gear),ammoBoxes:drops?.count||0,
+        armor,points:soloWallet?economy.points:0,pointsGain,akUnlocked:!gear.sword&&ak47UnlockedInStage,akKills:gear.sword?0:stagePistolKills,
+        overdrive,overdriveIn:Math.max(0,OVERDRIVE_EVERY-odClock),adrenaline:soloWallet?economy.adrenaline:0,bulletTime,
+        laser:!gear.sword&&soloWallet&&economy.has('laser'),hollow:!gear.sword&&hollow,finiteAmmo:gear.sword?0:finiteTotal(gear),ammoBoxes:drops?.count||0,
         reloading:!!mag&&mag.until>age,reloadProgress:reloadProgress(mag),reloadDuration:mag?.duration||0,
         capacity:gear.sword?0:kit[activeWeapon].capacity,specialAmmo:gear.sword?0:specialAmmo,pickupSerial,lastPickup,pickupGain,hpPacks:loot?.count('health')||0,shotgunPacks:loot?.count('shotgun')||0,
         level,score,kills,alive:liveCount(),remaining:bossActive?(rival?2:1):Math.max(0,total-kills),total,wave,crossing,
@@ -912,7 +937,7 @@
     function notify() { if(onChange)onChange(onChange.length?state():undefined);lastNotify=age; }
     function finish(won) {
       if(finished)return;
-      if(won)loot?.sweep();
+      if(won && soloWallet)loot?.sweep();
       finished=true;notify();if(onFinish)onFinish(won,state());
     }
     const atExit=who=>who.hp>0&&flat(who,exitPoint)<=1.65&&Math.abs(who.y-exitPoint.y)<=.75;
@@ -993,14 +1018,16 @@
       banner(host.sword?'La fiamma si è spenta':'Lanciagranate disattivato');emit('overdrive',{on:false});notify();
     }
     function useAdrenaline() {
-      if(coop)return false;
+      if(!soloWallet)return false;
       if(motion.rolling)return false;
       if(finished||bulletCam.active||economy.adrenaline<=0)return false;
-      economy.setAdrenaline(economy.adrenaline-1);bulletTime=8;
+      if(!commitLedger({adrenaline:economy.adrenaline-1}))return false;
+      bulletTime=8;
       banner('ADRENALINA · 8 s');emit('adrenaline',{hp:player.hp});notify();return true;
     }
     function shopStatus(){return storeStatus({armor,hollow,finished:finished||coop||host.sword})}
     function buy(id) {
+      if(trial)return {ok:false,msg:'Armeria chiusa durante la prova.'};
       if(coop)return {ok:false,msg:'Armeria chiusa in co-op'};
       if(host.sword)return {ok:false,msg:'Skanderbeg usa solo la spada.'};
       const result=purchase(id,{armor,hollow,finished});
@@ -1033,7 +1060,7 @@
     function maybeDropAmmo(e) {
       if(!available.some(finiteGun)||host.sword&&(!mate||mate.sword))return false;
       let chance=inventories.some(gear=>!gear.sword&&finiteTotal(gear)<=10) ? .75 : .4;
-      if(!coop&&economy.has('belt'))chance+=.2;
+      if(soloWallet&&economy.has('belt'))chance+=.2;
       if(ammoRandom()>=Math.min(.92,chance))return false;
       drops.add(e.p);return true;
     }
@@ -1386,7 +1413,7 @@
     // Keep the fallen pose until the first frame of the rise. Wall bodies
     // land at the clear foothold in front of the panel, never inside it.
     function wake(e,shot){
-      if(!e.ambush||finished||cleared||lift?.riding)return false;
+      if(age<openingUntil||!e.ambush||finished||cleared||lift?.riding)return false;
       const r=e.rag,pos=r?.pos,wall=!!(e.pinned&&r?.pins.length);
       const p={...e.place};
       if(!wall&&pos){
@@ -1603,6 +1630,11 @@
           if(dx*Math.sin(player.yaw)+dz*Math.cos(player.yaw)<.35*Math.hypot(dx,dz)||
              !visibleAt(e.p,player,1.28))return;
         }
+      }
+      if(!eliteIntroduced){
+        eliteIntroduced=true;
+        banner('Élite in arrivo');
+        if(coop)banner('Élite in arrivo',true);
       }
       const old=e.mutation,next=old+dt/MUTATION;
       const t=e.mutation=next>1-1e-8?1:next;
@@ -2019,7 +2051,7 @@
         if(!coop)score+=100+level*5;
         // A banknote bundle is counted once, at pickup or when the level is won.
         const head=contact.zone==='head';
-        pointsGain=coop?0:((head?150:100)+(head&&!bladeHit&&economy.has('laser')?50:0))*LEK;
+        pointsGain=!soloWallet?0:((head?150:100)+(head&&!bladeHit&&economy.has('laser')?50:0))*LEK;
         loot?.drop(e,pointsGain);
         if(!e.isExtra&&!e.isBoss&&source==='pistol'&&!ak47UnlockedInStage){
           stagePistolKills++;
@@ -2065,7 +2097,7 @@
     }
     function hurtPlayer(e,contact,raw,origin,claw,victim){
       const guest=victim===partner;
-      if(victim.hp<=0||victim.invulnerable||age+1e-8<(guest?mateGrace:grace)||finished)return;
+      if(trial||victim.hp<=0||victim.invulnerable||age+1e-8<(guest?mateGrace:grace)||finished)return;
       if(!guest&&armor>0){const absorbed=Math.min(armor,Math.round(raw*.8));armor-=absorbed;raw-=absorbed}
       const lost=Math.min(raw,victim.hp);victim.hp-=lost;
       if(guest)mateGrace=age+(e.isBoss?.5:.32);else grace=age+(e.isBoss?.5:.32);
@@ -2092,6 +2124,7 @@
       if(reviveTime+1e-8<2)return;
       const guest=partner.hp<=0,down=guest?partner:player;
       down.hp=down.maxHp*.5;reviveTime=0;
+      (guest?host:mate).rescues++;
       if(guest)mateGrace=age+2;else grace=age+2;
       emit('revive',{partner:guest,hp:down.hp});notify();
     }
@@ -2775,6 +2808,10 @@
         stage++;nextSpawn=Math.min(nextSpawn,.1);notify();
       }
       age+=dt;for(const gear of inventories)gear.shotWait=Math.max(0,gear.shotWait-dt);
+      if(trial){
+        if(age+1e-8>=45){age=45;finish(true);return}
+        if(total===kills)addEnemies();
+      }
       if(coop){updateTeam(dt);if(finished)return}
       loot.update(dt,age,player,partner);
       if(bulletTime>0){bulletTime=Math.max(0,bulletTime-dt);if(bulletTime===0)notify()}
@@ -2880,17 +2917,10 @@
       try{if(propJob.next().done)propJob=null}catch(err){propJob=null;console.warn('Oggetti di scena non piazzati',err)}
     }
     try{propJob=placePropsJob()}catch(err){console.warn('Oggetti di scena non piazzati',err)}
-    const testOrigin=new THREE.Vector3(),testRay=new THREE.Vector3();
-    return {prepareStage,_npcs:npcs,_damage:(e,a,c,src,o)=>damage(e,a,src||"ak",c,o),_corpses:corpses,_explode:(at,power=122)=>explosion(testOrigin.copy(at),power,null,null),
-      _ragdolls:()=>rags?rags.stats():null,_propsList:props,
-      _props:()=>({count:props.length,lying:props.filter(e=>!e.pinned).length,pinned:props.filter(e=>e.pinned).length,
-        ambush:props.filter(e=>e.ambush).length,woken:ambushWoken,rebars:rebarCount,
-        list:props.map(e=>({kind:e.pinned?'pinned':'lying',ambush:!!e.ambush,x:+e.p.x.toFixed(2),y:+e.p.y.toFixed(2),z:+e.p.z.toFixed(2),
-          sleeping:!!e.rag?.sleeping,pins:e.rag?.pins.length||0,visible:e.model.root.visible}))}),
-      _makeAmbusher(i){const e=props.filter(q=>!q.pinned&&!q.model.damageLook?.missing?.('head'))[i];if(e){e.model.prepareRise?.();e.ambush=true;return true}return false},
-      _wake(i){const e=props.filter(q=>q.ambush)[i];return e?wake(e,false):false},_rags:rags,pinCorpse,_hitCorpse:(e,power,c,src)=>hitCorpse(e,power,src||'ak',c),
-      _corpseRay:(o,d,max=45)=>{const h=corpseOnRay(testOrigin.copy(o),testRay.copy(d).normalize(),max);return h?{distance:h.distance,zone:h.capsule.zone,id:h.e.id}:null},
-      _gore:()=>({spurts:spurts.length,fx:fx?.stats||null,limping:npcs.filter(e=>e.limp&&e.hp>0).length}),update,fire,canFire,aimDistance,pickups:loot?.list||(()=>[]),equip,addEnemies,endTrainingEnemies,toggleTargets,state,
+    // The host replica needs these three lists. No mutable test commands are
+    // exposed on the public gameplay interface.
+    return {prepareStage,skipOpening,_npcs:npcs,_corpses:corpses,_propsList:props,
+      update,fire,canFire,aimDistance,pickups:loot?.list||(()=>[]),equip,addEnemies,endTrainingEnemies,toggleTargets,state,
       buy,shopStatus,reload,useAdrenaline,bulletCam,advanceBulletCam,refreshBodies,
       get exitMarker(){return !!exitPoint&&marker.visible},
       get liveBoss(){const e=focusedBoss();return e?.model.root.visible?e:null},
@@ -2906,13 +2936,10 @@
       partnerState:()=>coop?state(mate):null,equipPartner:id=>coop&&equip(id,mate),
       pickupFrame:()=>[...loot.frame(),drops.frame()],
       movePlayer,motion,movePartner,mateMotion,firePartner,canFirePartner,reloadPartner,
-      // Test hooks: overdrive clock, points, forced drops and live magazines.
-      _setPlayTime(t){odClock=Math.max(0,Number(t)||0)},_setOverdrive(t){if(overdrive>0)overdrive=Math.max(.001,Number(t)||0)},_points(n){return coop?0:n===undefined?economy.points:economy.setPoints(n)},
-      _dropAmmo(p){return drops?.add(p||player)},_ammoDrops:()=>drops?.list()||[],_magazines:host.magazines,_setArmor(n){armor=n},
       actors:()=>npcs.filter(e=>e.hp>0).map(e=>e.p),
       targets:()=>targets.filter(t=>t.cooldown<=0).map(t=>t.p),dispose};
   }
   window.ArcEconomy=economy;
-  window.ArcCombat={create,coopQuota,reviveStatus,hasElite,createPickupReplica,levels:levels.slice(),catalog,order:ORDER.slice(),names:Object.fromEntries(SHOP_WEAPONS.map(id=>[id,kit[id].name])),
+  window.ArcCombat={create,quota,coopQuota,get variant(){return variantName()},reviveStatus,hasElite,createPickupReplica,levels:menuLevels,catalog,order:ORDER.slice(),names:Object.fromEntries(SHOP_WEAPONS.map(id=>[id,kit[id].name])),
     menuStore:{status:()=>storeStatus(),buy:id=>purchase(id)}};
 })();

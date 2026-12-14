@@ -53,6 +53,76 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.message(guest), {"event": "connected", "role": "guest"})
         return host, guest, code
 
+    async def paired_v2(self):
+        host, guest, code = await self.connected()
+        welcome = ["hello", 1, [server.PROTOCOL, "edo", [1, 123, "A", 12]]]
+        reply = ["hello", 1, [server.PROTOCOL, "salo", None]]
+        await host.send(json.dumps(welcome, separators=(",", ":")))
+        self.assertEqual(await self.message(guest), welcome)
+        await guest.send(json.dumps(reply, separators=(",", ":")))
+        host_ticket, guest_ticket = await self.message(host), await self.message(guest)
+        self.assertEqual(await self.message(host), reply)
+        self.assertNotEqual(host_ticket["ticket"], guest_ticket["ticket"])
+        for ticket in (host_ticket, guest_ticket):
+            self.assertEqual(ticket["event"], "ticket")
+            self.assertRegex(ticket["ticket"], r"^[0-9a-f]{64}$")
+        resume = dict(action="resume", version=2, role="guest", ticket=guest_ticket["ticket"], code=code)
+        return host, guest, resume
+
+    async def test_only_ticket_owner_can_rejoin(self):
+        host, guest, resume = await self.paired_v2()
+        await guest.close()
+        waiting = await self.message(host)
+        self.assertEqual(waiting["event"], "reconnecting")
+        self.assertTrue(0 < waiting["ms"] <= 30000)
+        for request in [dict(resume, ticket="0" * 64), dict(resume, role="host"),
+                        dict(action="join", version=1, code=resume["code"])]:
+            third = await self.socket()
+            await third.send(json.dumps(request))
+            self.assertEqual((await self.message(third))["event"], "error")
+        replacement = await self.socket()
+        await replacement.send(json.dumps(resume))
+        barrier = await self.message(host)
+        self.assertEqual(barrier["event"], "sync")
+        self.assertEqual(barrier["id"], (await self.message(replacement))["id"])
+        ack = json.dumps(dict(action="sync", id=barrier["id"]))
+        await host.send('["old",1,null,1]')
+        await host.send(ack)
+        await replacement.send(ack)
+        for peer in (host, replacement):
+            self.assertEqual((await self.message(peer))["event"], "resumed")
+        await host.send('["new",2,null,1]')
+        self.assertEqual(await self.message(replacement), ["new", 2, None, 1])
+        await replacement.send('{"action":"leave"}')
+        self.assertIn("lasciato", (await self.message(host))["message"])
+        await host.wait_closed()
+        self.assertNotIn(resume["code"], self.relay.rooms)
+
+    async def test_expired_ticket_cannot_restore(self):
+        host, guest, resume = await self.paired_v2()
+        with patch.object(server, "REJOIN_SECONDS", .15):
+            await guest.close()
+            self.assertEqual((await self.message(host))["event"], "reconnecting")
+            self.assertIn("scaduto", (await self.message(host))["message"])
+        self.assertNotIn(resume["code"], self.relay.rooms)
+        late = await self.socket()
+        await late.send(json.dumps(resume))
+        self.assertEqual((await self.message(late))["event"], "error")
+
+    async def test_half_open_socket_and_barrier_keep_one_deadline(self):
+        host, guest, resume = await self.paired_v2()
+        with patch.object(server, "REJOIN_SECONDS", .2):
+            replacement = await self.socket()
+            await replacement.send(json.dumps(resume))
+            self.assertEqual((await self.message(host))["event"], "sync")
+            await guest.wait_closed()
+            room = self.relay.rooms[resume["code"]]
+            deadline = room.deadline
+            await replacement.close()
+            self.assertEqual((await self.message(host))["event"], "reconnecting")
+            self.assertEqual(room.deadline, deadline)
+            self.assertIn("scaduto", (await self.message(host))["message"])
+
     async def test_health_and_origin(self):
         reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
         writer.write(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")

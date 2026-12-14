@@ -28,11 +28,13 @@ import java.util.Map;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.window.OnBackInvokedDispatcher;
 
 public final class GameActivity extends Activity {
     private WebView game;
     private LanBridge lan;
     private boolean ready;
+    private boolean backInFlight;
     private boolean inBackground;
     private final int[] safe = new int[4];
 
@@ -60,7 +62,8 @@ public final class GameActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
         final boolean coop = "it.atelier.ultimoturno.coop".equals(getPackageName())
-                || "it.atelier.ultimoturno.online".equals(getPackageName());
+                || "it.atelier.ultimoturno.online".equals(getPackageName())
+                || "it.atelier.ultimoturno.online.beta".equals(getPackageName());
         final String relay = coop ? configuredRelay() : "";
         settings.setBlockNetworkLoads(relay.isEmpty());
         final Map<String, String> pageHeaders = new HashMap<>();
@@ -96,6 +99,8 @@ public final class GameActivity extends Activity {
             }
 
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+                ready = false;
+                backInFlight = false;
                 if (lan != null) lan.loaded(false);
             }
 
@@ -169,6 +174,10 @@ public final class GameActivity extends Activity {
             return view.onApplyWindowInsets(insets);
         });
         setContentView(game);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleGameBack);
+        }
         immersive();
         game.requestApplyInsets();
         game.loadUrl(AssetOrigin.ENTRY);
@@ -250,13 +259,23 @@ public final class GameActivity extends Activity {
         immersive();
     }
 
+    // Android 10-12 dispatch through Activity. Starting with Android 13 the
+    // system callback above runs only after a back gesture is committed.
     @Override public void onBackPressed() {
+        handleGameBack();
+    }
+
+    private void handleGameBack() {
+        if (backInFlight || isFinishing() || isDestroyed()) return;
         if (!ready || game == null) {
-            super.onBackPressed();
+            finish();
             return;
         }
-        game.evaluateJavascript("window.ArcGame?.back?.() ?? false", value -> {
-            if ("false".equals(value) && !isFinishing() && !isDestroyed()) finish();
+        backInFlight = true;
+        WebView current = game;
+        current.evaluateJavascript("window.ArcGame?.back?.() ?? false", value -> {
+            backInFlight = false;
+            if (current == game && ready && "false".equals(value) && !isFinishing() && !isDestroyed()) finish();
         });
     }
 

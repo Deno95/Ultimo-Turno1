@@ -1,0 +1,134 @@
+name: Ultimo Turno 2.0 Android
+
+"on":
+  push:
+    branches:
+      - 'pro-2.0-*'
+  workflow_dispatch:
+    inputs:
+      relay_url:
+        description: Relay di collaudo facoltativo per la sola beta
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Controlla il progetto
+        run: python3 -B tools/check_project.py
+
+      - name: Prepara la piattaforma Android 36
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -s "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          fi
+
+      - name: Compila e verifica la beta installabile
+        env:
+          BETA_RELAY: ${{ inputs.relay_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          keys="$(mktemp -d "$RUNNER_TEMP/turno.XXXXXXXX")"
+          trap 'rm -f -- "$keys/beta.p12" "$keys/pass"; rmdir -- "$keys"' EXIT
+          openssl rand -hex 24 > "$keys/pass"
+          keytool -genkeypair -storetype PKCS12 -alias beta -keyalg RSA -keysize 2048 \
+            -keystore "$keys/beta.p12" -storepass:file "$keys/pass" \
+            -dname "CN=Ultimo Turno Beta" -validity 365 -noprompt
+          sdk="$ANDROID_HOME/build-tools/36.0.0"
+          python3 -B build/android.py --variant beta --relay-url "$BETA_RELAY" \
+            --android-jar "$ANDROID_HOME/platforms/android-36/android.jar" \
+            --aapt2 "$sdk/aapt2" --d8 "$sdk/d8" --apksigner "$sdk/apksigner" \
+            --keystore "$keys/beta.p12" --password-file "$keys/pass" \
+            --output dist/Ultimo-Turno-2.0.0-beta.apk
+          "$sdk/zipalign" -c -v 4 dist/Ultimo-Turno-2.0.0-beta.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ultimo-Turno-2.0.0-beta
+          path: dist/Ultimo-Turno-2.0.0-beta.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Verifica bundletool e genera il bundle Online da firmare
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/build-tools/36.0.0"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
+            -o "$RUNNER_TEMP/bundletool.jar" \
+            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+          python3 -B build/android.py --variant online \
+            --android-jar "$ANDROID_HOME/platforms/android-36/android.jar" \
+            --aapt2 "$sdk/aapt2" --d8 "$sdk/d8" --bundletool "$RUNNER_TEMP/bundletool.jar" \
+            --output dist/Ultimo-Turno-2.0.0-online-unsigned.aab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ultimo-Turno-2.0.0-online-unsigned
+          path: dist/Ultimo-Turno-2.0.0-online-unsigned.aab
+          if-no-files-found: error
+          retention-days: 7
+
+  verifica:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verifica il gioco e le stanze su loopback
+        run: |
+          python -m pip install -r relay/requirements.txt
+          node tests/worlds.cjs --all-pairs
+          node tests/graphics.cjs
+          node tests/direction.cjs
+          node tests/characters.cjs
+          node --test tests/profile.test.cjs tests/profile-campaign.test.cjs
+          python -B -m unittest discover -s relay -p test_relay.py
+          node relay/test_online.cjs
+          node relay/test_link.cjs --game
+
+  anteprime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prova la beta in un browser con WebGL
+        run: |
+          python -m pip install playwright pillow
+          python tests/play-beta.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Ultimo-Turno-2.0.0-anteprime
+          path: dist/screens/
+          if-no-files-found: warn
+          retention-days: 7

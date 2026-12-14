@@ -30,12 +30,13 @@ body:is([data-screen="home"],[data-screen="play"]) #menuShade{display:none}
 #loadingLevel{margin:3vh 0 5px;color:#afaeb3;letter-spacing:.22em;font:700 clamp(12px,2.7vmin,18px) 'Barlow Condensed',sans-serif;text-transform:uppercase}
 #loadingWorld{font:700 clamp(38px,9vmin,76px)/1 'Barlow Condensed',sans-serif;text-transform:uppercase}
 .loadRail{width:clamp(220px,38vw,480px);height:3px;margin-top:5vh;overflow:hidden;background:#343438}
-#loadBar{height:100%;background:#f2363c;transform-origin:left;animation:loadProgress linear both}
-@keyframes loadProgress{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+#loadBar{width:38%;height:100%;background:#f2363c;animation:loadProgress 1.15s ease-in-out infinite alternate}
+@keyframes loadProgress{from{transform:translateX(0)}to{transform:translateX(163%)}}
+@media(prefers-reduced-motion:reduce){.crest,#loadBar{animation:none}#loadBar{width:100%}}
 .safe{top:var(--cutT);right:var(--cutR);bottom:var(--cutB);left:var(--cutL);pointer-events:none}
 #menuRoot,.view,#hud{position:absolute;inset:0}
 #homeView .homeWrap,.drawer,#hud:not([hidden]),#notice{pointer-events:auto}
-.homeWrap{position:absolute;top:50%;left:6.5%;transform:translateY(-50%);width:clamp(240px,32%,460px)}
+.homeWrap{position:absolute;top:50%;left:6.5%;transform:translateY(-50%);width:clamp(282px,34%,460px);max-height:100%;overflow:auto;scrollbar-width:none;touch-action:pan-y}
 .wordmark{font:700 clamp(55px,min(10.3vw,17vh),164px)/.79 'Barlow Condensed',Impact,sans-serif;letter-spacing:-.028em;transform:skewX(-6deg);width:max-content}
 .wordmark span,.wordmark strong{display:block;font-weight:700}
 .wordmark span{color:#f6f4ed}
@@ -51,7 +52,7 @@ body:is([data-screen="home"],[data-screen="play"]) #menuShade{display:none}
 #heroName+i{margin-left:0}
 #homeSettings{position:absolute;top:0;right:0;color:#bdbdc3;background:transparent;border-color:#ffffff29}
 @media(orientation:landscape) and (max-height:340px){.wordmark{font-size:14vh}.homeLinks{margin-top:10px}.menuAction,.menuAction.featured{min-height:14.5vh}}
-@media(orientation:landscape) and (max-width:730px){.homeWrap{left:4%;width:38%}#heroName{display:none}#heroName+i{margin-left:auto}.wordmark{font-size:min(9.3vw,15vh)}}
+@media(orientation:landscape) and (max-width:730px){.homeWrap{left:4%;width:clamp(240px,46%,307px)}#heroName{display:none}#heroName+i{margin-left:auto}.wordmark{font-size:min(9.3vw,15vh)}}
 @media(orientation:portrait){
  .homeWrap{top:auto;bottom:5%;left:7%;width:86%;transform:none}
  .wordmark{font-size:min(13vw,9.2vh);white-space:nowrap}.wordmark span,.wordmark strong{display:inline}
@@ -65,7 +66,7 @@ body:is([data-screen="home"],[data-screen="play"]) #menuShade{display:none}
 h1,h2,.metricBig{font:700 clamp(27px,2.6vw,42px)/1.02 'Barlow Condensed',Impact,sans-serif;margin:0;letter-spacing:.007em}
 h2{font-size:24px}
 .drawerBody{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-color:#6d897b transparent;scrollbar-width:thin;padding:2px 2px 4px;display:flex;flex-direction:column;gap:13px;align-items:stretch}
-.drawerFoot{padding-top:10px;border-top:1px solid var(--border);display:flex;gap:7px}
+.drawerFoot{padding-top:10px;border-top:1px solid var(--border);display:flex;gap:7px;flex-shrink:0}
 .drawerFoot>*{flex:1}
 .metaLbl{display:block;color:#a6c2b6;font-size:12px;line-height:1.3;font-weight:650;margin-bottom:7px}
 .choiceGrid,.levels,.tabs{display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -378,9 +379,10 @@ body.slowmo #damageEdge{opacity:1!important;background:radial-gradient(ellipse a
 }
 
 /* Keep the solo destinations in reach when a co-op transport is available. */
-#homeCoop{color:#8fddca}
+#homeCoop{color:#c6f5e6;background:linear-gradient(110deg,#133831f7,#0d2525ed);border:1px solid #65bb9f7a;border-radius:4px;margin:6px 0 2px}
+#homeCoop:is(:hover,:focus-visible){background:#205548}
 #homeCoop>i:first-child{color:inherit}
-#homeCoop small{margin-left:auto;font-size:12px;letter-spacing:.07em;color:#a6bbb9}
+#homeCoop small{margin-left:auto;font:600 clamp(11px,1vw,14px)/1.2 Roboto,sans-serif;letter-spacing:0;text-transform:none;color:#a7d7ca}
 #homeCoop>i:last-child{margin-left:0}
 @media(orientation:landscape){
  .homeWrap:has(#homeCoop:not([hidden])){max-height:100%;overflow:auto;scrollbar-width:none;touch-action:pan-y}
@@ -618,4 +620,107 @@ body.slowmo #damageEdge{opacity:1!important;background:radial-gradient(ellipse a
 }
 @media(orientation:portrait){
  #hud[data-sword="1"]:not(.coop) #moveActions{bottom:calc(max(43px,5.4vh) + clamp(112px,23vh,165px) + 8px)}
+}
+
+/* Only the skip button captures touches. Gestures still reach the game
+   through the hint, even when controls have been mirrored. */
+#lesson {
+ display:flex;
+ gap:8px;
+ align-items:center;
+ max-width:min(360px,100%);
+ padding:0 0 0 12px;
+ border-left:3px solid #ffd47c;
+ border-radius:3px;
+ background:#0f151cde;
+ color:#f8f3e7;
+ box-shadow:0 2px 6px #0004;
+ font:600 13px/1.2 Roboto,sans-serif;
+ text-align:left;
+}
+#skipLesson {
+ flex:none;
+ min-width:54px;
+ min-height:44px;
+ padding:0 9px;
+ border-left:1px solid #ffe4a731;
+ color:#fee2a4;
+ background:transparent;
+ pointer-events:auto;
+}
+#hud:has(#lesson:not([hidden])) #akTracker {display:none}
+#hud:has(#liveSkip) #akTracker {display:none}
+@media (orientation:landscape) {
+ #hud #bossSpeech,#hud #liveCaption,#hud #pickupMessage {
+  max-width:min(var(--free-width,42vw),480px);
+  overflow-wrap:anywhere;
+ }
+}
+#hud .teaching {outline:2px solid #ffe0a2;outline-offset:3px}
+#joy.teaching {border-radius:50%}
+#hud.inTrial .ptsRead,#hud.inTrial #adrenalineBtn {display:none}
+#bossMeter.changing #bossPhase {color:#ffd882;font-size:10px;letter-spacing:0}
+#bossMeter.changing #bossValue {display:none}
+#bossMeter.changing {border-color:#ffd882}
+#bossMeter.duel #bossName,#rivalName,.duelTag {font-family:'Barlow Condensed',Arial,sans-serif}
+#drawer .trialStart {
+ flex-shrink:0;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ min-height:46px;
+ gap:9px;
+ font:700 19px/1.1 'Barlow Condensed',sans-serif;
+ color:#241903;
+ border:1px solid #ffe6aa;
+ background:linear-gradient(105deg,#ffdfa0,#efb464);
+ border-radius:5px;
+}
+.resultGrid {
+ display:grid;
+ grid-template-columns:repeat(2,minmax(0,1fr));
+ margin:0;
+ background:#0c0d11;
+ color:#faf8f3;
+ border-left:3px solid #ff5055;
+ border-radius:4px;
+}
+.resultGrid>div {min-width:0;padding:8px 10px 9px}
+.resultGrid>div:nth-child(odd):last-child {grid-column:1/-1}
+.resultGrid dt {color:#c1c5cf;font:500 12px/1.25 Roboto,sans-serif}
+.resultGrid dd {margin:3px 0 0;font:700 clamp(18px,4.2vh,28px)/1 'Barlow Condensed',sans-serif}
+.resultGrid>div:first-child dd {color:#ffc47a}
+.teamGrid {border-color:#6ed4b5}
+.teamGrid dd {font-size:clamp(15px,3.8vh,22px)}
+.teamGrid>div:first-child dd {color:#a7f2dc}
+#drawer .saveWarning {
+ margin:0;
+ color:#ffe2ae;
+ background:#442812;
+ border-left:3px solid #ffcb82;
+ padding:8px 12px;
+ font:600 13px/1.35 Roboto,sans-serif;
+}
+#drawer .runMetrics {font-variant-numeric:tabular-nums}
+#drawer .runMetrics summary {cursor:pointer;padding:12px 0;min-height:44px;color:#cbd2d9;font-size:14px}
+#drawer .runMetrics p {margin:0;padding:0 0 8px;line-height:1.55}
+body:is([data-screen="result"],[data-screen="coopResult"],[data-screen="heroOffer"],[data-screen="settings"]) .drawerBody>* {flex-shrink:0}
+@media (orientation:landscape) and (max-width:740px) {
+ #hud #lesson {font-size:12px;max-width:230px}
+ .teamGrid>div {padding:8px 6px}
+ .teamGrid dd {font-size:15px}
+}
+@media (orientation:landscape) and (max-height:300px) {
+ #homeCoop small {display:none}
+ #homeCoop>i:last-child {margin-left:auto}
+ #lesson {font-size:12px;max-width:55vw}
+}
+@media (orientation:landscape) and (max-width:650px) {
+ .roomRead {min-width:0}
+ .roomRead>* {overflow:hidden;white-space:nowrap;max-width:100%;text-overflow:ellipsis}
+ #objective {max-width:44%}
+ #objective #hudScore {display:none}
+ #hudTop {left:8px;right:8px}
+ #storeBtn span {display:none}
+ #storeBtn {justify-content:center}
 }

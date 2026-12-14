@@ -1,10 +1,9 @@
 {
-  "apk": "Ultimo-Turno-V4-Fix.apk",
-  "root": "build_apk/assets/",
+  "apk": "Ultimo-Turno-2.0.0-beta.apk",
+  "root": "build_apk/assets",
   "counts": {
-    ".webp": 95,
-    ".wav": 66,
-    ".json": 0
+    ".webp": 80,
+    ".wav": 61
   },
   "original_files": 168,
   "files": [
@@ -614,61 +613,6 @@
       "mode": "RGB"
     },
     {
-      "file": "actor-media/face_trump.webp",
-      "bytes": 99754,
-      "sha256": "3009da339fd0769e9e5eadd432ecb729c425842983beae2f59b3d00d08435800",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGBA"
-    },
-    {
-      "file": "actor-media/outfit_trump.webp",
-      "bytes": 66542,
-      "sha256": "240b8247847b6bc64657ce7590651d1919009b677fd686843bb6bb556cb8cc7a",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGB"
-    },
-    {
-      "file": "actor-media/outfit_trump-normal.webp",
-      "bytes": 46940,
-      "sha256": "9f1ce927d6f5ed2807c7f85fcbea64a0076ff95600d871d26113ee3cd7939848",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGB"
-    },
-    {
-      "file": "actor-media/outfit_trump-roughness.webp",
-      "bytes": 28602,
-      "sha256": "5872b74384f5fda4c8b11d57f3c156569d4d99981d40b9956107b355aa4e279f",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGB"
-    },
-    {
-      "file": "actor-media/outfit_trump-ao.webp",
-      "bytes": 9100,
-      "sha256": "e2083ead46592baf76f06099951aae27d6c29ee5197964ab444efc60d12daec6",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGB"
-    },
-    {
       "file": "actor-media/face_incinerator_boss.webp",
       "bytes": 75370,
       "sha256": "d806799b6f277d4175f1842400a88ef6c158a67df0bbab414872c6986d0cc848",
@@ -779,61 +723,6 @@
       "mode": "RGB"
     },
     {
-      "file": "actor-media/face_candelabrum_boss.webp",
-      "bytes": 83528,
-      "sha256": "9c1e09cf489875e20a6ec10dde99b173eae45df90fd4564ecc146401ac60e3f0",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGBA"
-    },
-    {
-      "file": "actor-media/outfit_candelabrum_boss.webp",
-      "bytes": 66744,
-      "sha256": "1930f7ae3b3bf56a6ca117dd72c44d2d91fee5217ac20019cc30f1ad9464876d",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGB"
-    },
-    {
-      "file": "actor-media/outfit_candelabrum_boss-normal.webp",
-      "bytes": 50434,
-      "sha256": "57d34f0ea5ba466ea5ab5711b69b0dd50fb2749dc860bb8a7c9aef991f3f1899",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGB"
-    },
-    {
-      "file": "actor-media/outfit_candelabrum_boss-roughness.webp",
-      "bytes": 29750,
-      "sha256": "c4c032f0fea46ae649568c7232d56b23ae3d0d206500944e3e3d994d22960373",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGB"
-    },
-    {
-      "file": "actor-media/outfit_candelabrum_boss-ao.webp",
-      "bytes": 9476,
-      "sha256": "77e81c62965b23208835a67db16a936068ce3c333e6f2c9781eac6feaa5a5241",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGB"
-    },
-    {
       "file": "actor-media/face_bunker_commander_boss.webp",
       "bytes": 73652,
       "sha256": "36fc4868bcd3c2870e06d1206427f6faa28bec7b4c2f7de0af5c4e02436eefc8",
@@ -936,61 +825,6 @@
       "file": "actor-media/outfit_blade_syndicate_boss-ao.webp",
       "bytes": 9598,
       "sha256": "90ce7ff4b92786ef679cab0e5e024378dee64da9be1b61969d9570fa6f6091fc",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGB"
-    },
-    {
-      "file": "actor-media/face_final_boss_z8.webp",
-      "bytes": 108144,
-      "sha256": "270c4a9eb9165dd93685d7014c7d98e925ae99ad9cc29af0f44bce411b11e782",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGBA"
-    },
-    {
-      "file": "actor-media/outfit_final_boss_z8.webp",
-      "bytes": 65782,
-      "sha256": "759891aea1c69d2a00b41bcb9f972007c052d1df5e569d6bc88551a1a920687a",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGB"
-    },
-    {
-      "file": "actor-media/outfit_final_boss_z8-normal.webp",
-      "bytes": 47614,
-      "sha256": "a9d422543fdccbd429b32a4ae1f6be9a5c9cc4f563f527c3e16dd0a276845b10",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGB"
-    },
-    {
-      "file": "actor-media/outfit_final_boss_z8-roughness.webp",
-      "bytes": 28910,
-      "sha256": "9078131522a67e62458ddb7dfb6f8c79a269f46c9ad2ee1bcb05e9eb6134a406",
-      "status": "new",
-      "pixels": [
-        512,
-        512
-      ],
-      "mode": "RGB"
-    },
-    {
-      "file": "actor-media/outfit_final_boss_z8-ao.webp",
-      "bytes": 9078,
-      "sha256": "aa194406f69e3ca6c026754ac141ceb2927e68deeb4dbf2776025425c776fce9",
       "status": "new",
       "pixels": [
         512,
@@ -1171,33 +1005,6 @@
       "seconds": 1.039705
     },
     {
-      "file": "audio-boss/trump_1.wav",
-      "bytes": 80508,
-      "sha256": "a4a00d334976407cf0097f2f76221d23dc24550cd57037dd8e732b1df9767c2c",
-      "status": "new",
-      "hz": 44100,
-      "channels": 1,
-      "seconds": 0.91229
-    },
-    {
-      "file": "audio-boss/trump_2.wav",
-      "bytes": 81934,
-      "sha256": "2ffee2b2df70581e9084c85c7a4e8400ab3fafcd9f3f0cfd931ddb5bfa785615",
-      "status": "new",
-      "hz": 44100,
-      "channels": 1,
-      "seconds": 0.928458
-    },
-    {
-      "file": "audio-boss/trump_3.wav",
-      "bytes": 114686,
-      "sha256": "5105f8f820634ab4d1c1f7698382ade193896e65f592be3123eab334ddddb456",
-      "status": "new",
-      "hz": 44100,
-      "channels": 1,
-      "seconds": 1.299796
-    },
-    {
       "file": "audio-boss/incinerator_boss_1.wav",
       "bytes": 101188,
       "sha256": "48f51c35e1e63842b320ec0f20b03ae24e07d76d99f9d6d4a7fcf47bff11a4cd",
@@ -1232,24 +1039,6 @@
       "hz": 44100,
       "channels": 1,
       "seconds": 1.590839
-    },
-    {
-      "file": "audio-boss/candelabrum_boss_1.wav",
-      "bytes": 104790,
-      "sha256": "1dc5aaca738d8ee212aec8574e8438d177237db7a76921a4d052e415d1cf6ccb",
-      "status": "new",
-      "hz": 44100,
-      "channels": 1,
-      "seconds": 1.187596
-    },
-    {
-      "file": "audio-boss/candelabrum_boss_2.wav",
-      "bytes": 118348,
-      "sha256": "f9b65d94984ef4962233950e14a86173d79bb0690f06030d167ecb65436a0f1b",
-      "status": "new",
-      "hz": 44100,
-      "channels": 1,
-      "seconds": 1.341315
     },
     {
       "file": "audio-boss/baal_1.wav",
@@ -1304,33 +1093,6 @@
       "hz": 44100,
       "channels": 1,
       "seconds": 1.46619
-    },
-    {
-      "file": "audio-boss/final_boss_z8_1.wav",
-      "bytes": 164648,
-      "sha256": "d35bb53f3555424c7f756a994372a28005d3228386226fe8c512e6f3c353b04a",
-      "status": "new",
-      "hz": 44100,
-      "channels": 1,
-      "seconds": 1.866259
-    },
-    {
-      "file": "audio-boss/final_boss_z8_2.wav",
-      "bytes": 143578,
-      "sha256": "af1786826ffafa324596b1f02973dab655749a24f1e0b9c06a6f5d2c1da39e58",
-      "status": "new",
-      "hz": 44100,
-      "channels": 1,
-      "seconds": 1.62737
-    },
-    {
-      "file": "audio-boss/final_boss_z8_3.wav",
-      "bytes": 151916,
-      "sha256": "bdf8669aee06ba2e321a2ce5bab2c9450d370130a5b4ad13e0e12082834d8187",
-      "status": "new",
-      "hz": 44100,
-      "channels": 1,
-      "seconds": 1.721905
     },
     {
       "file": "audio-zombie/corridor_dark_1.wav",
@@ -1540,33 +1302,6 @@
       "seconds": 6.761723
     },
     {
-      "file": "audio-boss/world_1.wav",
-      "bytes": 630458,
-      "sha256": "c9ac29847875a00fffec3bd2474573b777b4e892920528619b7afa6beff95ec2",
-      "status": "new",
-      "hz": 44100,
-      "channels": 1,
-      "seconds": 7.147551
-    },
-    {
-      "file": "audio-boss/world_2.wav",
-      "bytes": 608986,
-      "sha256": "b5ecbf41a63f148602383127a60b88533e8e6be874ef96c791749afa3390a144",
-      "status": "new",
-      "hz": 44100,
-      "channels": 1,
-      "seconds": 6.904104
-    },
-    {
-      "file": "audio-boss/world_3.wav",
-      "bytes": 828500,
-      "sha256": "930063df33124f97ba2f2fef9a493afcb0bd556a4abc5ddd8ca1e3d24a06d6ac",
-      "status": "new",
-      "hz": 44100,
-      "channels": 1,
-      "seconds": 9.392925
-    },
-    {
       "file": "audio-story/house-1.wav",
       "bytes": 77804,
       "sha256": "a91b9743ddb74a6b3dd0e9625896cd3c93fb789ab5f33aa4e26fecf109aeea2f",
@@ -1646,6 +1381,48 @@
       "hz": 24000,
       "channels": 1,
       "seconds": 12.47
+    },
+    {
+      "file": "audio-boss/cerimoniere_boss_1.wav",
+      "bytes": 128746,
+      "sha256": "2ae2a1f93308fbac0b8e0306bcffa77a80166e497b8b88c12c89340caf2118ab",
+      "status": "new",
+      "duration": 1.459206
+    },
+    {
+      "file": "audio-boss/cerimoniere_boss_2.wav",
+      "bytes": 192006,
+      "sha256": "e511fbed4b7f1d9d7ada1f599de898b071c90efa44e903e08553724e4bb271da",
+      "status": "new",
+      "duration": 2.17644
+    },
+    {
+      "file": "audio-boss/direttore_boss_1.wav",
+      "bytes": 182024,
+      "sha256": "92c5269f3eee44dcb42cdc4a019e583013fc50e079ba17a6f6807a742f3f6c2b",
+      "status": "new",
+      "duration": 2.063265
+    },
+    {
+      "file": "audio-boss/direttore_boss_2.wav",
+      "bytes": 133356,
+      "sha256": "fc10bf31c4b1030ff94d37397e24a2fc031b2ebe3853edf79d35c1d22a97c97a",
+      "status": "new",
+      "duration": 1.511474
+    },
+    {
+      "file": "audio-boss/magnate_boss_1.wav",
+      "bytes": 185396,
+      "sha256": "c5ded24ac785f318969de67a0f1846247412b677e8d914bc634b790097d8ab3d",
+      "status": "new",
+      "duration": 2.101497
+    },
+    {
+      "file": "audio-boss/magnate_boss_2.wav",
+      "bytes": 312110,
+      "sha256": "4f1827c0afa3277c0e8706276584b897aed3d4241d5d3f8b067f8ddc0c36276f",
+      "status": "new",
+      "duration": 3.538163
     }
   ]
 }

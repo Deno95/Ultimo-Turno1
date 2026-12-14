@@ -3,10 +3,10 @@
  'use strict';
  const KEY='turno.access.1',names={music:'Musica',voices:'Voci',effects:'Effetti',ambient:'Ambiente'};
  const defaults={music:100,voices:100,effects:100,ambient:100,muted:false,
-  shake:2,bulletCam:true,captions:'boss',direction:false};
+  shake:2,bulletCam:true,captions:'boss',direction:true,italian:true};
  const prefs={...defaults};
  try{
-  const saved=JSON.parse(host.localStorage.getItem(KEY)||'{}');
+  const saved=host.UTProfile.read(KEY,{});
   for(const k in defaults){
    const v=saved[k];
    if(typeof defaults[k]==='boolean'&&typeof v==='boolean')prefs[k]=v;
@@ -15,10 +15,29 @@
   if([0,1,2].includes(saved.shake))prefs.shake=saved.shake;
   if(['off','boss','all'].includes(saved.captions))prefs.captions=saved.captions;
  }catch(_){}
- function save(){try{host.localStorage.setItem(KEY,JSON.stringify(prefs))}catch(_){}}
+ function save(){host.UTProfile.write(KEY,prefs)}
  let context=null,sources=null,current=null;
  const outputs=Object.create(null);
- function gain(k){return prefs.muted?0:prefs[k]/100}
+ let focused=false,storyActive=false;
+ function gain(k){
+  if(prefs.muted)return 0;
+  return prefs[k]/100*(k==='ambient'&&focused&&prefs.voices>0?.44:1);
+ }
+ // Keep the user's slider unchanged. The ambient bus recovers more slowly
+ // than it ducks, so short pauses in a sentence do not pump the background.
+ function focusSpeech(active){
+  storyActive=!!active;
+  refreshFocus();
+ }
+ function refreshFocus(){
+  const target=storyActive||cues.some(c=>c.kind!=='zombie');
+  if(focused===target)return;
+  focused=target;
+  if(!context||context.state==='closed')return;
+  const level=outputs.ambient.gain;
+  level.cancelScheduledValues(context.currentTime);
+  level.setTargetAtTime(gain('ambient'),context.currentTime,focused?.04:.24);
+ }
  function bus(ctx,k){
   if(ctx!==context){
    context=ctx;
@@ -119,7 +138,7 @@
     const b=button(title,'choice',()=>{
      prefs[key]=id;
      for(const other of line.children)selected(other,other===b);
-     if(key==='captions')directions.disabled=id==='off';
+     if(key==='captions')directions.disabled=language.disabled=id==='off';
      save();
     },key+'-'+id);
     selected(b,id===prefs[key]);line.append(b);
@@ -135,9 +154,10 @@
   choice('shake','Scuotimento della visuale',[[0,'Nullo'],[1,'Lieve'],[2,'Pieno']]);
   visual.append(el('p','hint reducedNote','Il dispositivo ha disattivato lo scuotimento.'));
   toggle('bulletCam','Bullet Cam in singolo');
-  choice('captions','Sottotitoli in lingua originale',[['off','No'],['boss','Solo boss'],['all','Tutti']]);
+  choice('captions','Sottotitoli',[['off','No'],['boss','Solo boss'],['all','Tutti']]);
+  const language=toggle('italian','Traduci i dialoghi in italiano');
   const directions=toggle('direction','Direzione delle voci');
-  directions.disabled=prefs.captions==='off';
+  language.disabled=directions.disabled=prefs.captions==='off';
  }
 
  // Times are local to the supplied recordings, including the opening growls.
@@ -158,13 +178,39 @@
    3:[0,'Një Shqipëri më të fortë!',2.42,'Një Shqipëri më të fortë!'],
    4:[0,'Do bëheni të pasur me ne!',1.83,'Do bëheni me ne të pasur!',3.36,'Të pasur do bëheni!',5.06,'[Ringhia]'],
    5:[0,'Taksa zero!',1.63,'Zero taksa për të gjithë!',3.72,'Zero taksa për aktivitetet!',5.87,'Zero!']
-  },
-  world:{
-   'audio-boss/world_1.wav':[0,'[Urlo]',2.17,'Jam artist, ore!',3.82,'Jam artist!',5.05,'Jam artist!'],
-   'audio-boss/world_2.wav':[0,'Eh…',1.22,'Lekë, drogë!',2.55,'Lekë, drogë për gjithë!',4.33,'Lekë, drogë për gjithë!'],
-   'audio-boss/world_3.wav':[0,'Yalla, yalla…',2.52,'Yalla…',4.05,'Yalla, yalla!',5.44,'Allah… Allahu akbar! Yalla!']
   }
  };
+ const italian=new Map([
+  ['Po këta bythqirat…','E questi stronzi…'],
+  ['Ça mutin po thotë bythqiri?','Che cazzo sta dicendo quello stronzo?'],
+  ['Bythqirat e mutit!','Stronzi di merda!'],
+  ['Po të qifsha robt!','Maledetto bastardo!'],
+  ['O, më hëngsh mutin!','Ma vai a cagare!'],
+  ['I robqiri i mutit!','Lurido bastardo!'],
+  ['Pë, bythqir!','Puh, stronzo!'],
+  ['Ah, mut muti!','Ah, pezzo di merda!'],
+  ['Robqirat e mutit!','Bastardi di merda!'],
+  ['Më hëngsh mutin!','Vai a cagare!'],
+  ['Lekët, lekët!','I soldi, i soldi!'],
+  ['Do t’ju premtoj një pension më të lartë!','Vi prometto una pensione più alta!'],
+  ['Një Shqipëri më të fortë!','Un’Albania più forte!'],
+  ['Do bëheni të pasur me ne!','Con noi diventerete ricchi!'],
+  ['Do bëheni me ne të pasur!','Diventerete ricchi con noi!'],
+  ['Të pasur do bëheni!','Ricchi, diventerete!'],
+  ['Taksa zero!','Zero tasse!'],
+  ['Zero taksa për të gjithë!','Zero tasse per tutti!'],
+  ['Zero taksa për aktivitetet!','Zero tasse per le imprese!'],
+  ['Gjithçka ka një çmim!','Tutto ha un prezzo!'],
+  ['Merrni lekët!','Prendete i soldi!'],
+  ['Nuk më shpëton dot!','Non mi sfuggi!'],
+  ['Një prerje e pastër!','Un taglio netto!'],
+  ['Radha jote tani!','Ora tocca a te!'],
+  ['Miliarda në erë!','Miliardi in fumo!'],
+  ['Asnjë provë nuk mbetet!','Nessuna prova resterà!'],
+  ['Nein! Nein! Nein!','No! No! No!'],
+  ['Das war ein Befehl!','Era un ordine!']
+ ]);
+ function translate(text){return prefs.italian?(italian.get(text)||text):text}
  const cues=[],rank={zombie:1,hero:2,world:3,boss:3};
  let visible=null,lastPhrase='',lastBearing='',bubble,label,phrase,bearing;
  const arrows=['↑','↗','→','↘','↓','↙','←','↖'];
@@ -180,15 +226,17 @@
    if(cues[i]===visible)hide();
    cues.splice(i,1);
   }
+  refreshFocus();
  }
- function clear(){cues.length=0;hide()}
+ function clear(){cues.length=0;hide();focusSpeech(false)}
  function speak(owner,kind,id,name,position,duration,delay=0){
-  if(prefs.captions==='off'||(prefs.captions==='boss'&&rank[kind]!==3))return;
+  if(kind==='zombie'&&prefs.captions!=='all')return;
   const lines=kind==='boss'?[0,id]:words[kind]?.[id];
-  if(!lines||!owner)return;
+  if(!lines||!owner||!lines[1])return;
   finish(owner);
   const start=now()+Math.max(0,delay);
   cues.push({owner,kind,name:name||'Boss',position,start,end:start+duration,lines});
+  refreshFocus();
  }
  // Called with the existing 20 Hz dialogue tick. Simultaneous lines share one
  // caption. Bosses have priority, then heroes, then the nearest speaking enemy.
@@ -199,7 +247,7 @@
   for(let i=cues.length-1;i>=0;i--){
    const item=cues[i];
    if(t>=item.end){if(visible===item)hide();cues.splice(i,1);continue}
-   if(t<item.start)continue;
+   if(t<item.start||prefs.captions==='off'||prefs.captions==='boss'&&rank[item.kind]<3)continue;
    const p=item.position,r=rank[item.kind];
    const d=p?Math.hypot(p.x-player.x,p.y-player.y-1.6,p.z-player.z):0;
    if(item.kind==='zombie'&&d>=40)continue;
@@ -207,6 +255,7 @@
     priority=r;dist=d;best=item;
    }
   }
+  refreshFocus();
   if(!best){hide();return}
   if(!bubble){
    bubble=host.document.getElementById('bossSpeech');label=host.document.getElementById('speechName');
@@ -218,7 +267,7 @@
   }
   let i=0;
   while(i+2<best.lines.length&&best.lines[i+2]<=t-best.start)i+=2;
-  const line=best.lines[i+1];
+  const line=translate(best.lines[i+1]);
   if(lastPhrase!==line)phrase.textContent=lastPhrase=line;
   const p=best.position;
   let dir=-1;
@@ -233,7 +282,7 @@
    }
   }
  }
- host.UTAccess={bus,samples,controls,stopPreview,speak,finish,update,clear,
+ host.UTAccess={bus,translate,focusSpeech,samples,controls,stopPreview,speak,finish,update,clear,
   get bulletCam(){return prefs.bulletCam},get shake(){return prefs.shake===1?.38:prefs.shake/2},
   get captions(){return prefs.captions},
   get voicesAudible(){return gain('voices')>0}

@@ -168,32 +168,28 @@ window.UTRoster = {
     },
     {
       "levelGlobalIndex": 3,
-      "worldVoice": "audio-boss/world_1.wav",
-      "id": "trump",
+      "id": "magnate_boss",
       "displayName": "Il Magnate",
-      "hudName": "Donald Trump",
       "visualRecipe": {
-        "skinHex": "#e89b68",
-        "hairStyle": "bronze_mask",
-        "hairHex": "#ebd078",
+        "baseArchetype": "z3",
+        "skinHex": "#e0b394",
+        "hairStyle": "gilded_mask",
+        "hairHex": "#2f2c30",
         "facialHair": "none",
-        "suitHex": "#122244",
-        "shirtHex": "#ffffff",
-        "tieHex": "#d61818",
         "accessories": [
-          "extra_long_red_tie"
-        ],
-        "baseArchetype": "z3"
+          "vault_dial",
+          "porcelain_top_hat"
+        ]
       },
-      "outfitPreset": "navy_suit_long_red_tie_blonde_hair",
+      "outfitPreset": "offshore_charcoal_suit",
       "weaponType": "thrown_cash_and_gold_bricks",
-      "voiceLang": "en-US",
+      "voiceLang": "sq-AL",
       "catchphrases": [
-        "You're fired!",
-        "Fake news!",
-        "Billions and billions!"
+        "Do bëheni të pasur me ne!",
+        "Do t’ju premtoj një pension më të lartë!"
       ],
-      "faceId": "z3"
+      "faceId": "z3",
+      "outfitId": "z3"
     },
     {
       "levelGlobalIndex": 4,
@@ -249,31 +245,25 @@ window.UTRoster = {
     },
     {
       "levelGlobalIndex": 6,
-      "worldVoice": "audio-boss/world_2.wav",
-      "id": "candelabrum_boss",
+      "id": "cerimoniere_boss",
       "displayName": "Il Cerimoniere",
-      "hudName": "Benjamin Netanyahu",
       "visualRecipe": {
-        "skinHex": "#dfb092",
+        "baseArchetype": "z6",
+        "skinHex": "#d29d7a",
         "hairStyle": "ember_mask",
-        "hairHex": "#cfd4db",
+        "hairHex": "#2f2c30",
         "facialHair": "none",
-        "suitHex": "#141929",
-        "shirtHex": "#ffffff",
-        "tieHex": "#1d4f91",
         "accessories": [
-          "dark_kippah_3d",
-          "hexagram_medallion_necklace_3d",
-          "golden_7branch_candelabrum_3d"
-        ],
-        "baseArchetype": "z7"
+          "ember_halo",
+          "flame_brooch"
+        ]
       },
-      "outfitPreset": "dark_suit_kippah_star_of_david_necklace",
-      "weaponType": "menorah_candelabrum_fire",
-      "voiceLang": "en-US",
+      "outfitPreset": "dark_trench_gloves",
+      "weaponType": "ember_ceremony",
+      "voiceLang": "sq-AL",
       "catchphrases": [
-        "Total victory!",
-        "We will never stop!"
+        "Radha jote tani!",
+        "Asnjë provë nuk mbetet!"
       ],
       "phase2": {
         "triggerHpRatio": 0.5,
@@ -285,7 +275,8 @@ window.UTRoster = {
           "Cenere alla cenere!"
         ]
       },
-      "faceId": "z7"
+      "faceId": "z6",
+      "outfitId": "z4"
     },
     {
       "levelGlobalIndex": 7,
@@ -340,33 +331,28 @@ window.UTRoster = {
     },
     {
       "levelGlobalIndex": 9,
-      "worldVoice": "audio-boss/world_3.wav",
-      "id": "final_boss_z8",
-      "displayName": "Il Boss Finale",
-      "hudName": "Edi Rama",
+      "id": "direttore_boss",
+      "displayName": "Il Direttore",
       "visualRecipe": {
-        "baseArchetype": "z8",
-        "skinHex": "#d4a281",
-        "hairStyle": "very_short_grey_buzz",
-        "hairHex": "#8a8d91",
-        "facialHair": "trimmed_white_grey_beard_mustache",
-        "suitHex": "#16181d",
-        "shirtHex": "#1e2026",
-        "footwear": "white_adidas_3stripes",
+        "baseArchetype": "z4",
+        "skinHex": "#c99674",
+        "hairStyle": "glass_visor",
+        "hairHex": "#2f2c30",
+        "facialHair": "none",
         "accessories": [
-          "white_adidas_3stripes_3d"
+          "monitor_visor",
+          "circuit_brooch"
         ]
       },
-      "outfitPreset": "presidential_dark_suit_white_adidas",
-      "footwear": "white_adidas_3stripes",
+      "outfitPreset": "blue_parliament_suit",
       "weaponType": "heavy_lek_and_gold_barrage",
-      "voiceLang": "sq-AL",
+      "voiceLang": "it-IT",
       "catchphrases": [
-        "Me qetësi dhe dashuri!",
-        "Shtatë përqind!",
-        "Unë jam ligji këtu!"
+        "Le tasse… taglio le tasse!",
+        "Taglio netto al bilancio!"
       ],
-      "faceId": "final_boss_z8"
+      "faceId": "z4",
+      "outfitId": "z5"
     },
     {
       "levelGlobalIndex": 10,
@@ -521,31 +507,26 @@ window.UTRoster = {
     "audio-boss/knife_assassin_boss_1.wav": 1.180907,
     "audio-boss/knife_assassin_boss_2.wav": 1.221293,
     "audio-boss/knife_assassin_boss_3.wav": 1.039705,
-    "audio-boss/trump_1.wav": 0.91229,
-    "audio-boss/trump_2.wav": 0.928458,
-    "audio-boss/trump_3.wav": 1.299796,
     "audio-boss/incinerator_boss_1.wav": 1.146757,
     "audio-boss/incinerator_boss_2.wav": 1.649365,
     "audio-boss/desert_insurgent_boss_1.wav": 1.645442,
     "audio-boss/desert_insurgent_boss_2.wav": 1.590839,
-    "audio-boss/candelabrum_boss_1.wav": 1.187596,
-    "audio-boss/candelabrum_boss_2.wav": 1.341315,
     "audio-boss/baal_1.wav": 3.781338,
     "audio-boss/baal_2.wav": 1.693084,
     "audio-boss/bunker_commander_boss_1.wav": 1.763515,
     "audio-boss/bunker_commander_boss_2.wav": 1.277959,
     "audio-boss/blade_syndicate_boss_1.wav": 1.614807,
     "audio-boss/blade_syndicate_boss_2.wav": 1.46619,
-    "audio-boss/final_boss_z8_1.wav": 1.866259,
-    "audio-boss/final_boss_z8_2.wav": 1.62737,
-    "audio-boss/final_boss_z8_3.wav": 1.721905,
     "audio-zombie/zombie_1.wav": 5.489025,
     "audio-zombie/zombie_2.wav": 6.48483,
     "audio-zombie/zombie_3.wav": 4.503107,
     "audio-zombie/zombie_4.wav": 6.17356,
     "audio-zombie/zombie_5.wav": 6.761723,
-    "audio-boss/world_1.wav": 7.147551,
-    "audio-boss/world_2.wav": 6.904104,
-    "audio-boss/world_3.wav": 9.392925
+    "audio-boss/magnate_boss_1.wav": 2.101497,
+    "audio-boss/magnate_boss_2.wav": 3.538163,
+    "audio-boss/cerimoniere_boss_1.wav": 1.459206,
+    "audio-boss/cerimoniere_boss_2.wav": 2.17644,
+    "audio-boss/direttore_boss_1.wav": 2.063265,
+    "audio-boss/direttore_boss_2.wav": 1.511474
   }
 };

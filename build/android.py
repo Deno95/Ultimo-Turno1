@@ -13,6 +13,9 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / 'native' / 'AndroidManifest.xml'
+ASSETS = ROOT / 'client' / 'assets'
+if not ASSETS.is_dir():
+    ASSETS = ROOT / 'build_apk' / 'assets'
 BASE_PACKAGE = 'it.atelier.ultimoturno'
 ANDROID = '{http://schemas.android.com/apk/res/android}'
 VARIANTS = {
@@ -21,8 +24,10 @@ VARIANTS = {
     'cloud': (BASE_PACKAGE + '.cloud', 'Ultimo Turno Cloud'),
     'coop': (BASE_PACKAGE + '.coop', 'Ultimo Turno Co-op'),
     'online': (BASE_PACKAGE + '.online', 'Ultimo Turno Online'),
+    'beta': (BASE_PACKAGE + '.online.beta', 'Ultimo Turno Beta'),
 }
-NETWORK_VARIANTS = ('coop', 'online')
+ONLINE_VARIANTS = ('online', 'beta')
+NETWORK_VARIANTS = ('coop', *ONLINE_VARIANTS)
 ONLINE_RELAY = 'wss://ultimo-turno-coop.onrender.com/room'
 
 
@@ -51,8 +56,8 @@ def variant_manifest(variant, destination, relay_url=''):
     if app.findall('uses-permission'):
         raise ValueError('Il manifest di base deve restare offline')
     if relay_url and variant not in NETWORK_VARIANTS:
-        raise ValueError('Il relay richiede la variante coop oppure online')
-    if variant == 'online' and not relay_url:
+        raise ValueError('Il relay richiede la variante coop, online o beta')
+    if variant in ONLINE_VARIANTS and not relay_url:
         relay_url = ONLINE_RELAY
     if variant in NETWORK_VARIANTS:
         permission = ElementTree.Element('uses-permission', {ANDROID + 'name': 'android.permission.INTERNET'})
@@ -62,7 +67,7 @@ def variant_manifest(variant, destination, relay_url=''):
                 ANDROID + 'name': BASE_PACKAGE + '.RELAY', ANDROID + 'value': relay_endpoint(relay_url)})
     app.set('package', package)
     app.find('application').set(ANDROID + 'label', label)
-    if variant == 'online':
+    if variant in ONLINE_VARIANTS:
         app.find('application').set(ANDROID + 'icon', '@drawable/online_icon')
     app.find('application/activity').set(ANDROID + 'name', BASE_PACKAGE + '.GameActivity')
     ElementTree.register_namespace('android', ANDROID[1:-1])
@@ -90,6 +95,17 @@ def require_file(file):
     return path
 
 
+def verify_assets(archive, assets, prefix):
+    entries = archive.namelist()
+    assert len(entries) == len(set(entries)), 'Voci duplicate nel pacchetto'
+    assert archive.testzip() is None, 'Archivio danneggiato'
+    paths = {prefix + p.relative_to(assets).as_posix(): p for p in assets.rglob('*') if p.is_file()}
+    assert {n for n in entries if n.startswith(prefix) and not n.endswith('/')} == set(paths)
+    for name, path in paths.items():
+        assert archive.read(name) == path.read_bytes(), name
+    print(f'{len(paths)} asset verificati')
+
+
 def verify(apk, args):
     print(run(*android_executable(args.apksigner), 'verify', '--verbose', '--print-certs', apk, capture=True))
     badging = run(args.aapt2, 'dump', 'badging', apk, capture=True)
@@ -102,24 +118,59 @@ def verify(apk, args):
     assert f"launchable-activity: name='{BASE_PACKAGE}.GameActivity'" in badging, badging
     # aapt2 prints sdkVersion or minSdkVersion depending on the release.
     assert {"sdkVersion:'29'", "minSdkVersion:'29'"}.intersection(badging.splitlines()), badging
-    assert "targetSdkVersion:'35'" in badging, badging
+    assert "targetSdkVersion:'36'" in badging, badging
     permissions = re.findall(r"^uses-permission[^:]*: name='([^']+)'", badging, re.MULTILINE)
     assert permissions == (['android.permission.INTERNET'] if args.variant in NETWORK_VARIANTS else []), badging
     print(identity)
     with zipfile.ZipFile(apk) as archive, apk.open('rb') as binary:
-        assert archive.testzip() is None
         assert archive.read('classes.dex').startswith(b'dex\n')
-        items = archive.namelist()
-        assert len(items) == len(set(items))
-        paths = {p.relative_to(args.assets).as_posix(): p for p in args.assets.rglob('*') if p.is_file()}
-        assert {n.removeprefix('assets/') for n in items if n.startswith('assets/')} == set(paths)
-        assert all(archive.read('assets/' + name) == p.read_bytes() for name, p in paths.items())
+        verify_assets(archive, args.assets, 'assets/')
         resource = archive.getinfo('resources.arsc')
         binary.seek(resource.header_offset + 26)
         namesize, extra = struct.unpack('<HH', binary.read(4))
         data_start = resource.header_offset + 30 + namesize + extra
         assert resource.compress_type == zipfile.ZIP_STORED and data_start % 4 == 0, 'resource table alignment'
-        print(f'{len(paths)} asset verificati. SHA-256 {hashlib.sha256(apk.read_bytes()).hexdigest()}')
+        print(f'SHA-256 {hashlib.sha256(apk.read_bytes()).hexdigest()}')
+
+
+def build_bundle(args, work, manifest, dex):
+    """Create the unsigned upload candidate and check the compiled manifest."""
+    proto = work / 'proto.apk'
+    run(args.aapt2, 'link', '--proto-format', '--manifest', manifest, '-I',
+        args.android_jar, '-o', proto, work / 'res.zip')
+    module = work / 'base.zip'
+    with zipfile.ZipFile(proto) as resources, zipfile.ZipFile(
+            module, 'w', compression=zipfile.ZIP_DEFLATED) as base:
+        base.writestr('manifest/AndroidManifest.xml', resources.read('AndroidManifest.xml'))
+        base.writestr('resources.pb', resources.read('resources.pb'))
+        for name in resources.namelist():
+            if name.startswith('res/') and not name.endswith('/'):
+                base.writestr(name, resources.read(name))
+        for path in sorted(dex.glob('classes*.dex')):
+            base.write(path, 'dex/' + path.name)
+        for path in sorted(args.assets.rglob('*')):
+            if path.is_file():
+                base.write(path, 'assets/' + path.relative_to(args.assets).as_posix())
+    bundle = work / 'unsigned.aab'
+    tool = android_executable(args.bundletool)
+    run(*tool, 'build-bundle', f'--modules={module}', f'--output={bundle}')
+    run(*tool, 'validate', f'--bundle={bundle}')
+    xml = run(*tool, 'dump', 'manifest', f'--bundle={bundle}', '--module=base', capture=True)
+    root = ElementTree.fromstring(xml)
+    source = ElementTree.parse(manifest).getroot()
+    for key in ('package', ANDROID + 'versionCode', ANDROID + 'versionName'):
+        assert root.get(key) == source.get(key), key
+    sdk = root.find('uses-sdk')
+    assert sdk.get(ANDROID + 'minSdkVersion') == '29'
+    assert sdk.get(ANDROID + 'targetSdkVersion') == '36'
+    assert root.find('application/activity').get(ANDROID + 'name') == BASE_PACKAGE + '.GameActivity'
+    assert [p.get(ANDROID + 'name') for p in root.findall('uses-permission')] == [
+        p.get(ANDROID + 'name') for p in source.findall('uses-permission')]
+    with zipfile.ZipFile(bundle) as archive:
+        assert archive.read('base/dex/classes.dex') == (dex / 'classes.dex').read_bytes()
+        verify_assets(archive, args.assets, 'base/assets/')
+    print(f'Bundle da firmare con la chiave di caricamento. SHA-256 {hashlib.sha256(bundle.read_bytes()).hexdigest()}')
+    os.replace(bundle, args.output)
 
 
 def main():
@@ -127,25 +178,35 @@ def main():
     parser.add_argument('--android-jar', type=require_file, required=True)
     parser.add_argument('--aapt2', type=require_file, required=True)
     parser.add_argument('--d8', type=require_file, required=True, help='d8 or r8.jar')
-    parser.add_argument('--apksigner', type=require_file, required=True, help='apksigner or apksigner.jar')
-    parser.add_argument('--keystore', type=require_file, required=True)
-    parser.add_argument('--password-file', type=require_file, required=True)
+    parser.add_argument('--apksigner', type=require_file, help='apksigner o apksigner.jar per APK')
+    parser.add_argument('--keystore', type=require_file)
+    parser.add_argument('--password-file', type=require_file)
+    parser.add_argument('--bundletool', type=require_file, help='bundletool-all.jar per AAB')
     parser.add_argument('--variant', default='standard', choices=VARIANTS)
-    parser.add_argument('--relay-url', default='', type=relay_endpoint, help='Per coop e online. URL fisso wss://nome.dominio/room')
-    parser.add_argument('--assets', type=Path, default=ROOT / 'build_apk' / 'assets')
+    parser.add_argument('--relay-url', default='', type=relay_endpoint, help='Per coop, online e beta. URL fisso wss://nome.dominio/room')
+    parser.add_argument('--assets', type=Path, default=ASSETS)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.relay_url and args.variant not in NETWORK_VARIANTS:
-        parser.error('Il relay richiede --variant coop oppure online')
+        parser.error('Il relay richiede --variant coop, online o beta')
     if not __debug__:
         parser.error('Avvia Python senza ottimizzazioni per mantenere attive le verifiche')
     args.assets = args.assets.resolve()
     if not (args.assets / 'index.html').is_file():
         parser.error(f'index.html mancante in {args.assets}')
     args.output = args.output.resolve()
-    for path in (args.keystore, args.password_file):
-        if path.is_relative_to(ROOT) or path.is_relative_to(args.assets) or path == args.output:
-            parser.error('Conserva chiave e password fuori dal progetto, dagli asset e dal percorso APK')
+    if any(path.is_symlink() for path in args.assets.rglob('*')):
+        parser.error('Sostituisci i collegamenti simbolici con gli asset del gioco')
+    signing = (args.keystore, args.password_file, args.apksigner)
+    bundle = args.output.suffix == '.aab'
+    if bundle and (not args.bundletool or any(signing)):
+        parser.error('Per il bundle usa --bundletool senza parametri di firma APK')
+    if not bundle and (args.output.suffix != '.apk' or not all(signing) or args.bundletool):
+        parser.error('Per un APK specifica --apksigner, --keystore, --password-file e un file .apk')
+    if not bundle:
+        for path in (args.keystore, args.password_file):
+            if path.is_relative_to(ROOT) or path.is_relative_to(args.assets) or path == args.output:
+                parser.error('Conserva chiave e password fuori dal progetto, dagli asset e dal percorso APK')
     if args.output.is_relative_to(args.assets):
         parser.error('Salva il file APK fuori dagli asset')
     args.output.parent.mkdir(exist_ok=True, parents=True)
@@ -161,16 +222,27 @@ def main():
         with zipfile.ZipFile(native, 'w', compression=zipfile.ZIP_DEFLATED) as jar:
             for f in sorted(classes.rglob('*.class')):
                 jar.write(f, f.relative_to(classes).as_posix())
-        run(*android_executable(args.d8, 'com.android.tools.r8.D8'), '--min-api', '29',
+        run(*android_executable(args.d8, 'com.android.tools.r8.D8'), '--release', '--min-api', '29',
             '--lib', args.android_jar, '--output', dex, native)
         unsigned = work / 'unsigned.apk'
         manifest = work / 'AndroidManifest.xml'
         variant_manifest(args.variant, manifest, args.relay_url)
         run(args.aapt2, 'compile', '--dir', ROOT / 'native' / 'res', '-o', work / 'res.zip')
+        if bundle:
+            build_bundle(args, work, manifest, dex)
+            print(args.output)
+            return
         run(args.aapt2, 'link', '--manifest', manifest, '-I',
             args.android_jar, '-A', args.assets, '-o', unsigned, work / 'res.zip')
         with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED) as apk:
             apk.write(dex / 'classes.dex', 'classes.dex')
+        # A custom aapt2 installation may omit zipalign. Retain the resource
+        # table alignment check in verify() in either case.
+        zipalign = args.aapt2.with_name('zipalign')
+        if zipalign.is_file():
+            aligned = work / 'aligned.apk'
+            run(zipalign, '4', unsigned, aligned)
+            unsigned = aligned
         signed = work / 'signed.apk'
         run(*android_executable(args.apksigner), 'sign', '--ks', args.keystore,
             '--ks-pass', 'file:' + str(args.password_file), '--v4-signing-enabled', 'false',

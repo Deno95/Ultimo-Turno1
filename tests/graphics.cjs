@@ -41,3 +41,13 @@ async function bench(candidate,delay,available=()=>true){
  assert.deepEqual(await bench('medium',16,()=>false),{tier:'low',count:0});
  console.log('OK · profile ceilings, warm-up, slow frames, lost focus, automatic selection and dynamic resolution');
 })().catch(err=>{console.error(err);process.exitCode=1});
+
+const sampleMeter=UTGraphics.frameMeter();
+for(let i=0;i<95;i++)sampleMeter.push(20);
+for(let i=0;i<5;i++)sampleMeter.push(46);
+assert.equal(sampleMeter.summary().p95Ms,20);
+assert.equal(sampleMeter.summary().over40Ms,5);
+sampleMeter.push(80);
+assert.equal(sampleMeter.summary().p95Ms,46);
+sampleMeter.reset();
+assert.equal(sampleMeter.summary().frames,0);

@@ -1,0 +1,327 @@
+"""Esercita l'interfaccia reale e salva catture PNG, solo su loopback.
+
+Installare playwright e Chrome (oppure il Chromium di Playwright).
+Dalla radice del progetto eseguire python tests/play-beta.py [--coop]
+Il bridge di test opzionale instrada soltanto i pacchetti LAN fra le due
+schede. La scena e i risultati provengono dal gioco in esecuzione.
+"""
+import argparse
+import contextlib
+import json
+import os
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import shutil
+import struct
+import threading
+import time
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+ASSETS = ROOT / "client" / "assets"
+if not ASSETS.is_dir():
+    ASSETS = ROOT / "build_apk" / "assets"
+OUTPUT = ROOT / "dist" / "screens"
+WAIT_MS = 120_000
+VIEWPORT = {"width": 960, "height": 540}
+
+# A local stand-in for the Android Wi-Fi transport. Neither the numeric address
+# nor the code is used to establish a network connection.
+LAN_BRIDGE = """
+(() => {
+  const local = new BroadcastChannel('turno-local-two-tabs');
+  const ip = '192.168.10.8';
+  const code = '01234567';
+  let role = '';
+  local.onmessage = ({ data }) => {
+    if (data.type === 'join' && role === 'host') {
+      local.postMessage({ type: 'accepted' });
+      UTCoop.receive('connected', role);
+    } else if (data.type === 'accepted' && role === 'guest') {
+      UTCoop.receive('connected', role);
+    } else if (data.type === 'packet' && role) {
+      UTCoop.receive('data', data.text);
+    }
+  };
+  window.TurnoLAN = {
+    host() {
+      role = 'host';
+      queueMicrotask(() => UTCoop.receive('waiting', JSON.stringify({ip, code})));
+      return true;
+    },
+    join(address, digits) {
+      if (address !== ip || digits !== code) return false;
+      role = 'guest';
+      local.postMessage({ type: 'join' });
+      return true;
+    },
+    send(text) {
+      if (!role) return false;
+      local.postMessage({ type: 'packet', text });
+      return true;
+    },
+    close() { role = ''; }
+  };
+})();
+"""
+
+# Each browser context has a new, ephemeral store. The second fixture is a
+# pre-existing 1.8.0 campaign, migrated by the app when first opened.
+def legacy_profile(completed=False):
+    data = {
+        "turno.settings": {"quality": "low", "qualityVersion": 2},
+        "turno.access.1": {"muted": True, "captions": "boss", "italian": True},
+    }
+    if completed:
+        data["ultimo-turno.progress.1"] = {"unlocked": 13, "completed": True, "best": {"13": 1500}}
+        data["turno.guide"] = True
+    return """
+    if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
+        const fixture = %s;
+        for (const [key, value] of Object.entries(fixture)) {
+            if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify(value));
+        }
+    }
+    """ % json.dumps(data)
+
+
+class LocalGame(SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+@contextlib.contextmanager
+def serve():
+    if not (ASSETS / "index.html").is_file():
+        raise FileNotFoundError("Manca il client di gioco nella cartella assets.")
+    handler = partial(LocalGame, directory=str(ASSETS))
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            worker.join(timeout=3)
+
+
+def launch(pw):
+    # The system Chrome on GitHub runners supports the user namespace sandbox.
+    # A Playwright Chromium installation works on hosts with no Chrome binary.
+    args = [
+        "--enable-webgl", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+        "--ignore-gpu-blocklist", "--disable-dev-shm-usage", "--mute-audio",
+        "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+    ]
+    system = os.environ.get("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("google-chrome-stable")
+    executable = system or pw.chromium.executable_path
+    if not Path(executable).is_file():
+        raise RuntimeError("Installa Chrome oppure esegui python -m playwright install --with-deps chromium")
+    return pw.chromium.launch(executable_path=executable, headless=True,
+                              chromium_sandbox=True, args=args, timeout=WAIT_MS)
+
+
+def require(ok, message):
+    if not ok:
+        raise AssertionError(message)
+
+
+@contextlib.contextmanager
+def run_context(browser, origin, completed=False):
+    errors = []
+
+    def restrict(route):
+        url = urlsplit(route.request.url)
+        if url.scheme in {"data", "blob"} or f"{url.scheme}://{url.netloc}" == origin:
+            route.continue_()
+        else:
+            errors.append("Richiesta a una risorsa fuori dal client locale")
+            route.abort()
+
+    ctx = browser.new_context(
+        viewport=VIEWPORT, device_scale_factor=2, has_touch=True, is_mobile=True,
+        locale="it-IT", service_workers="block", accept_downloads=False,
+    )
+    ctx.set_default_timeout(WAIT_MS)
+    ctx.route("**/*", restrict)
+    # Wi-Fi packets travel through BroadcastChannel, so no remote socket is needed.
+    ctx.route_web_socket("**/*", lambda ws: ws.close())
+    ctx.add_init_script(legacy_profile(completed))
+    ctx.add_init_script(LAN_BRIDGE)
+
+    def visit():
+        page = ctx.new_page()
+        page.on("pageerror", lambda exc: errors.append(str(exc).splitlines()[0][:220]))
+        page.on("crash", lambda _: errors.append("Chiusura imprevista della scheda"))
+        page.on("response", lambda r: errors.append(f"HTTP {r.status} su {urlsplit(r.url).path}")
+                if r.status >= 400 else None)
+        page.goto(origin + "/index.html", wait_until="domcontentloaded")
+        page.locator("#interface:not([inert]) #homeContinue").wait_for()
+        page.evaluate("() => document.fonts.ready.then(() => true)")
+        require(not errors, " · ".join(errors))
+        return page
+
+    try:
+        yield visit
+    finally:
+        ctx.close()
+        if errors:
+            raise RuntimeError("Errore nel client: " + " · ".join(errors[:5]))
+
+
+def game_ready(page, mode, world, level):
+    page.wait_for_function(
+        """args => {
+            if (!window.ArcGame || document.body.dataset.screen !== 'play') return false;
+            const s = ArcGame.getSnapshot();
+            return s.view === 'playing' && s.mode === args.mode && s.world === args.world &&
+                s.level === args.level && s.combat && s.player.hp > 0;
+        }""", arg={"mode": mode, "world": world, "level": level})
+    previous = page.evaluate("() => ArcGame.getSnapshot().frames")
+    page.wait_for_function("previous => ArcGame.getSnapshot().frames >= previous+2", arg=previous)
+
+
+def capture(page, name, screen="play"):
+    require(page.locator("body").get_attribute("data-screen") == screen,
+            f"Schermata inattesa prima della cattura {name}")
+    require(page.locator("#stage").is_visible(), "Canvas non visibile")
+    require(not page.locator("#coopRoomCode:visible, #coopRoomIP:visible, #coopCode:visible").count(),
+            "Schermata di invito esclusa dalle catture")
+    if screen == "play":
+        state = page.evaluate("""() => {
+           const s = ArcGame.getSnapshot();
+           return {world:s.world,room:s.room,level:s.level,triangles:s.resources.triangles,
+                   rendered:s.renderPixels,view:s.view};
+        }""")
+        require(state["view"] == "playing" and state["rendered"] > 0 and state["triangles"] > 0,
+                f"Fotogramma di gioco non disponibile per {name}")
+        print(name, state, flush=True)
+    png = page.screenshot(type="png", scale="device", timeout=WAIT_MS)
+    require(png.startswith(b"\x89PNG") and len(png)>15000, f"PNG vuoto o incompleto per {name}")
+    require(struct.unpack(">II", png[16:24]) == (1920,1080), f"Dimensione errata per {name}")
+    (OUTPUT / (name+".png")).write_bytes(png)
+
+
+def tap(page, selector):
+    page.locator(selector).tap()
+
+
+def first_play(browser, origin):
+    with run_context(browser, origin) as visit:
+        page = visit()
+        capture(page, "01-menu", "home")
+        tap(page, "#homeContinue")
+        game_ready(page, "arcade", "house", 1)
+        require(page.evaluate("() => ArcGame.getSnapshot().room") == "Soggiorno",
+                "La prima tappa non parte dal salotto")
+        # Capture the TV broadcast, after the hero's first exclamation.
+        page.wait_for_function("""() => document.querySelector('#liveCaption')?.textContent.startsWith('TV 7')""")
+        capture(page, "02-salotto")
+        tap(page, "#liveSkip")
+        page.locator("#liveCaption").wait_for(state="detached")
+        tap(page, "#pauseBtn")
+        tap(page, "#resumeBtn")
+        game_ready(page, "arcade", "house", 1)
+        tap(page, "#pauseBtn")
+        tap(page, "#leaveBtn")
+        page.locator("#homeHeroes").wait_for()
+        ledger = page.evaluate("() => UTProfile.read('turno.ledger')")
+        hero = page.evaluate("() => UTProfile.read('turno.hero')")
+        tap(page, "#homeHeroes")
+        tap(page, '#heroChoices [data-hero="skanderbeg"]')
+        tap(page, "#trySkanderbeg")
+        game_ready(page, "training", "house", 1)
+        require(page.evaluate("""() => {
+            const s=ArcGame.getSnapshot();
+            return s.trial && s.hero === 'skanderbeg' && s.combat.sword;
+        }"""), "Sessione di prova assente")
+        capture(page, "03-prova-skanderbeg")
+        tap(page, "#pauseBtn")
+        tap(page, "#leaveBtn")
+        page.locator("#homeContinue").wait_for()
+        require(ledger == page.evaluate("() => UTProfile.read('turno.ledger')"),
+                "La prova ha cambiato l’inventario")
+        require(hero == page.evaluate("() => UTProfile.read('turno.hero')"),
+                "La prova ha cambiato il personaggio selezionato")
+
+
+def later_levels(browser, origin):
+    with run_context(browser, origin, completed=True) as visit:
+        page = visit()
+        require(page.evaluate("() => ArcGame.getSnapshot().unlocked") == 13,
+                "Migrazione della campagna precedente fallita")
+        tap(page, "#homeArcade")
+        tap(page, '[data-world="ship"]')
+        tap(page, '[data-level="5"]')
+        tap(page, "#startBtn")
+        game_ready(page, "arcade", "ship", 5)
+        capture(page, "04-nave")
+        tap(page, "#pauseBtn")
+        tap(page, "#leaveBtn")
+        page.locator("#homeArcade").wait_for()
+        tap(page, "#homeArcade")
+        tap(page, '[data-world="parliament"]')
+        tap(page, '[data-level="13"]')
+        tap(page, "#replayEnding")
+        page.locator("#turnoEnding").wait_for()
+        tap(page, ".endingSkip")
+        page.locator("#turnoEnding").wait_for(state="detached")
+        tap(page, "#startBtn")
+        game_ready(page, "arcade", "parliament", 13)
+        capture(page, "05-parlamento")
+
+
+def paired_play(browser, origin):
+    with run_context(browser, origin) as visit:
+        host, guest = visit(), visit()
+        for page in [host, guest]:
+            tap(page, "#homeCoop")
+            tap(page, "#coopLocal")
+        tap(host, "#coopHost")
+        code = host.locator("#coopRoomCode").text_content()
+        address = host.locator("#coopRoomIP").text_content()
+        tap(guest, "#coopJoin")
+        guest.locator("#coopIP").fill(address)
+        guest.locator("#coopCode").fill(code)
+        tap(guest, "#coopConnect")
+        for page in [host, guest]:
+            game_ready(page, "coop", "house", 1)
+            page.locator("#mateMeter").wait_for()
+        capture(host, "06-in-due")
+        # The two characters start close enough to trigger a real rescue. Its
+        # occurrence depends on the encounter. Never alter HP or the simulation.
+        deadline = time.monotonic()+145
+        while time.monotonic()<deadline:
+            for page in [host, guest]:
+                if page.locator("#reviveMeter").is_visible():
+                    capture(page, "07-soccorso")
+                    return
+            if host.locator("body").get_attribute("data-screen") != "play":
+                break
+            host.wait_for_timeout(120)
+        print("Il soccorso non è intervenuto nella finestra osservata. Cattura facoltativa omessa.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--coop", action="store_true", help="Prova anche due client con bridge LAN locale")
+    opts = parser.parse_args()
+    OUTPUT.mkdir(exist_ok=True, parents=True)
+    with serve() as origin, sync_playwright() as pw:
+        browser = launch(pw)
+        try:
+            first_play(browser, origin)
+            later_levels(browser, origin)
+            if opts.coop:
+                paired_play(browser, origin)
+        finally:
+            browser.close()
+    print("Catture 1920 × 1080 in dist/screens. Verificare visivamente il contenuto prima dell’uso.", flush=True)
+
+
+if __name__ == "__main__":
+    main()

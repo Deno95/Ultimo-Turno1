@@ -1,38 +1,55 @@
-# Compilare Ultimo Turno
+# Ultimo Turno 2.0.0 per Android
 
-## Dal telefono
+Codice proposto 18, Android minimo 10 (API 29), compilazione e target Android 16 (API 36). Prima di caricare una versione su Play Console controllare il codice massimo già usato e l’identità della chiave di caricamento.
 
-Per la campagna a due tramite Internet e Wi-Fi locale scegli la variante **online**. Vedi la [guida Co-op](COOP.md). La procedura seguente riguarda la variante Cloud predefinita.
+| Variante | Pacchetto | Impiego |
+|---|---|---|
+| `beta` | `it.atelier.ultimoturno.online.beta` | Test con co-op Internet e Wi-Fi locale, accanto all’app principale |
+| `online` | `it.atelier.ultimoturno.online` | Bundle destinato a Play Console |
+| `coop` | `it.atelier.ultimoturno.coop` | Wi-Fi locale, Internet se configurato |
+| `standard` | `it.atelier.ultimoturno` | Gioco offline |
+| `test` | `it.atelier.ultimoturno.assettest` | Test offline |
+| `cloud` | `it.atelier.ultimoturno.cloud` | Edizione Cloud offline |
 
-1. Apri **Actions → APK Android Cloud → Run workflow** su GitHub e scegli il ramo da compilare.
-2. Avvia il flusso. Dopo i controlli, apri l’esecuzione conclusa e scarica **Ultimo-Turno-Cloud** da **Artifacts**.
-3. Estrai lo ZIP e apri l’APK su Android 10 o successivo. L’archivio rimane disponibile per 7 giorni.
+Il sorgente comune è in `native/`. Il gioco WebView si trova in `client/assets/`. I checkout con la struttura precedente possono usare `build_apk/assets/`. L’opzione `--assets` permette di indicare una cartella diversa. Tutti i percorsi dei comandi seguenti partono dalla radice del progetto.
 
-**Ultimo Turno Cloud** si installa accanto alle varianti standard e Test. Ogni variante conserva i propri salvataggi.
+## Compilazione automatica
 
-Senza segreti GitHub, ogni esecuzione genera una chiave diversa. Per installare la build Cloud successiva devi disinstallare la precedente, perdendo i salvataggi Cloud. Per mantenere gli aggiornamenti diretti, configura fin dalla prima build due segreti Actions del repository, `CLOUD_KEYSTORE_BASE64` con un keystore PKCS12 dedicato alla variante Cloud codificato in Base64 e `CLOUD_KEYSTORE_PASSWORD` con la relativa password. Usa una sola chiave nel keystore e la stessa password per chiave e archivio. Custodisci una copia privata. Avvia il flusso con i segreti solo su rami fidati.
+Il modello `build/android-beta.yml` funziona come workflow nel percorso `.github/workflows/android-beta.yml`. I trigger sono un push su un ramo `pro-2.0-*` o un avvio manuale dalla scheda Actions, se disponibile. Il workflow esegue il controllo del progetto, usa JDK 17 e gli strumenti Android 36 e genera due artefatti distinti.
 
-## Da terminale
+- `Ultimo-Turno-2.0.0-beta` contiene un APK con firma di prova temporanea. Ogni esecuzione crea una chiave diversa. Prima di rimuovere una beta precedente, conservare i progressi mediante la funzione di trasferimento del profilo.
+- `Ultimo-Turno-2.0.0-online-unsigned` contiene il bundle da firmare in privato con la chiave di caricamento. La validazione automatica verifica il contenuto del bundle prima della firma.
 
-Servono Python 3.9 o successivo, JDK 17 o 21, Android SDK Platform 35 e Build Tools 35.0.0. Imposta `ANDROID_HOME` sulla radice dell’SDK. Esegui dalla radice del progetto su Linux o macOS.
+Entrambe le varianti includono il relay predefinito. In avvio manuale `relay_url` seleziona un servizio alternativo per la sola beta. Per provare il rientro dopo un’interruzione del collegamento, puntare entrambe le beta allo stesso servizio con supporto alla ripresa delle sessioni.
 
-```sh
-sdk="$ANDROID_HOME/build-tools/35.0.0"
-python3 build/android.py --variant standard \
-  --android-jar "$ANDROID_HOME/platforms/android-35/android.jar" \
-  --aapt2 "$sdk/aapt2" --d8 "$sdk/d8" --apksigner "$sdk/apksigner" \
-  --keystore "$HOME/privato/turno.p12" --password-file "$HOME/privato/password.txt" \
-  --output dist/Ultimo-Turno.apk
+## Compilazione locale
+
+Usare Python 3.11 o successivo, Node.js, JDK 17, Android SDK Platform 36 e Build Tools 36.0.0. Impostare `ANDROID_HOME` sulla radice dell’SDK. Il file `bundletool-all-1.18.3.jar` e la relativa impronta di verifica sono indicati nel workflow. Impostare `BUNDLETOOL_JAR` sul percorso locale del file verificato.
+
+```bash
+python3 -B tools/check_project.py
+sdk="$ANDROID_HOME/build-tools/36.0.0"
+python3 -B build/android.py --variant online \
+  --android-jar "$ANDROID_HOME/platforms/android-36/android.jar" \
+  --aapt2 "$sdk/aapt2" --d8 "$sdk/d8" --bundletool "$BUNDLETOOL_JAR" \
+  --output dist/Ultimo-Turno-2.0.0-online-unsigned.aab
 ```
 
-| Variante | Pacchetto |
-| --- | --- |
-| `standard` (predefinita) | `it.atelier.ultimoturno` |
-| `test` | `it.atelier.ultimoturno.assettest` |
-| `cloud` | `it.atelier.ultimoturno.cloud` |
-| `coop` | `it.atelier.ultimoturno.coop` |
-| `online` | `it.atelier.ultimoturno.online` |
+Per una beta aggiornabile localmente, conservare la stessa chiave di test. Impostare `BETA_KEYSTORE` e `BETA_PASSWORD_FILE` sui percorsi privati del keystore e del file della password, esterni al progetto.
 
-Per aggiornare un’installazione esistente, mantieni il pacchetto e la chiave originali e aumenta `android:versionCode` in `native/AndroidManifest.xml`. Conserva keystore e file della password fuori dal progetto. Lo script legge la password dalla prima riga del file.
+```bash
+sdk="$ANDROID_HOME/build-tools/36.0.0"
+python3 -B build/android.py --variant beta \
+  --android-jar "$ANDROID_HOME/platforms/android-36/android.jar" \
+  --aapt2 "$sdk/aapt2" --d8 "$sdk/d8" --apksigner "$sdk/apksigner" \
+  --keystore "$BETA_KEYSTORE" --password-file "$BETA_PASSWORD_FILE" \
+  --output dist/Ultimo-Turno-2.0.0-beta.apk
+```
 
-Lo script compila Java e risorse da `native/`, include i contenuti di `build_apk/assets/` e verifica firma, manifest, allineamento e corrispondenza degli asset. La WebView carica il gioco dall’origine HTTPS locale `appassets.androidplatform.net/assets/`.
+## Controlli finali
+
+Prima dell’invio, firmare una copia dell’AAB con la chiave di caricamento associata all’app, mediante `jarsigner` o Android Studio. Verificare la firma e ripetere `bundletool validate` sulla copia firmata. Provare sul canale interno il vero aggiornamento tra installazioni con firma compatibile.
+
+Sul dispositivo verificare il gesto Indietro, il ritorno dal background, i margini con ritaglio dello schermo, la rotazione su tablet e il passaggio a un’altra rete. Annotare modello, Android, WebView e versione dell’app.
+
+[Preparare un App Bundle con bundletool](https://developer.android.com/build/building-cmdline) · [Firma Android](https://developer.android.com/studio/publish/app-signing) · [Gesto Indietro](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture)

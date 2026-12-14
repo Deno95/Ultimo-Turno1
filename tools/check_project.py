@@ -61,7 +61,6 @@ def enemy_recordings(roster):
 
     snapshot = asset("roster.js").read_text(encoding="utf-8-sig")
     runtime = json.loads(snapshot.partition("window.UTRoster =")[2].strip().removesuffix(";"))
-    worlds = {i * 3: f"audio-boss/world_{i}.wav" for i in range(1, 4)}
     for source in (roster, runtime):
         bosses = source["levelBosses"]
         if [b["levelGlobalIndex"] for b in bosses] != list(range(1, 14)):
@@ -69,21 +68,22 @@ def enemy_recordings(roster):
         rival = source["finalRival"]
         if rival["levelGlobalIndex"] != 13 or len({b["id"] for b in [*bosses, rival]}) != 14:
             raise ValueError("Doppio finale non valido")
-        for boss in [*bosses[9:], rival]:
-            for path in [f"actor-media/face_{boss['faceId']}.webp",
-                         *(f"actor-media/outfit_{boss['outfitId']}{suffix}.webp"
-                           for suffix in ("", "-normal", "-roughness", "-ao")),
-                         *(f"audio-boss/{boss['voiceId']}_{i+1}.wav"
-                           for i in range(len(boss["catchphrases"])))]:
-                asset(path)
-        if bosses[9:] != runtime["levelBosses"][9:] or rival != runtime["finalRival"]:
-            raise ValueError("Il Parlamento non corrisponde al roster")
-        for boss in bosses:
-            level = boss["levelGlobalIndex"]
-            voice = worlds.get(level)
-            if boss.get("worldVoice") != voice or boss.get("phase2", {}).get("worldVoice", voice) != voice:
-                raise ValueError(f"Abbinamento vocale errato per il boss del livello {level}")
-    paths.extend(asset(name) for name in worlds.values())
+        if bosses != runtime["levelBosses"] or rival != runtime["finalRival"]:
+            raise ValueError("Il gioco e il roster sono diversi")
+        for boss in [*bosses, rival]:
+            asset("actor-media/face_" + boss["faceId"] + ".webp")
+            outfit = boss.get("outfitId", boss["id"])
+            for suffix in ("", "-normal", "-roughness", "-ao"):
+                asset(f"actor-media/outfit_{outfit}{suffix}.webp")
+            for part in (boss, boss.get("phase2")):
+                if part is None:
+                    continue
+                clip = part.get("voiceId") or (boss["id"] if part is boss else "baal")
+                for i in range(len(part["catchphrases"])):
+                    name = f"audio-boss/{clip}_{i+1}.wav"
+                    if name not in runtime["speechSeconds"]:
+                        raise ValueError("Durata assente " + name)
+                    paths.append(asset(name))
     for path in paths:
         with wave.open(str(path), "rb") as wav:
             fmt = wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getcomptype()

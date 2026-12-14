@@ -16,7 +16,7 @@
    slab=geo('rig/case',()=>new T.BoxGeometry(1,1,1)),
    plate=geo('rig/facet',()=>new T.IcosahedronGeometry(1,0));
   const parts=[],veins=[],flames=[];
-  let elite=false,second=false,voice=null,audio=null,start=0;
+  let elite=false,second=false,voice=null,audio=null,start=0,transformedAt=null;
   function group(parent,name,phase=1){
    const g=new T.Group();g.name=name;bones[parent].add(g);
    g.visible=level?phase===1:false;
@@ -152,10 +152,20 @@
    put(g,ball,red,.048,.014,.086,.004,.035,.004,0,.22,.47);
   }
   if(level===3){
-   mask(bronze,brass);
-   const g=group('spine','crimson-tie'),silk=plain('#b61021',.49);
-   put(g,plate,silk,0,.392,.153,.037,.044,.025);
-   put(g,plate,silk,0,.171,.172,.051,.23,.019,.04);
+   // A miniature vault on the lapel and a lacquered top hat for the auctioneer.
+   mask(brass,dark);
+   const hat=group('head','auction-hat'),lock=group('spine','vault-dial');
+   put(hat,pipe,dark,0,.127,-.016,.163,.019,.168);
+   put(hat,pipe,dark,0,.204,-.016,.11,.149,.112);
+   put(hat,pipe,brass,0,.159,-.016,.112,.028,.115);
+   put(hat,plate,brass,0,.221,.1,.029,.037,.014);
+   put(lock,pipe,brass,0,.291,.157,.088,.036,.088,Math.PI/2);
+   put(lock,pipe,dark,0,.291,.181,.067,.017,.067,Math.PI/2);
+   for(let i=0;i<8;i++){
+    const a=Math.PI*i/4;
+    put(lock,slab,brass,.05*Math.cos(a),.291+.05*Math.sin(a),.194,.024,.007,.01,0,0,a);
+   }
+   put(lock,slab,brass,0,.291,.2,.08,.012,.014,0,0,.63);
   }
   if(level===4){
    const g=group('handL','briefcase');
@@ -176,26 +186,16 @@
    for(const k of [-1,1])put(vest,ball,plain('#515d37'),.124*k,.211,.093,.057,.225,.065,0,0,-k*.12);
   }
   if(level===6){
-   mask(bronze,flame);
-   const cap=group('head','skullcap');
-   put(cap,ball,black,0,.144,-.045,.081,.033,.084,-.22);
-   const med=group('spine','hexagram');
-   for(const side of [-1,1]){
-    rod(med,brass,[side*.097,.445,.064],[0,.275,.178],.006);
-    const a=[0,.247+side*.046,.181],b=[.04,.247-side*.023,.181],c=[-.04,.247-side*.023,.181];
-    rod(med,brass,a,b,.005);rod(med,brass,b,c,.005);rod(med,brass,c,a,.005);
-   }
-   const lamp=group('handR','seven-branches');
-   put(lamp,pipe,brass,0,.109,.012,.021,.675,.021);
+   mask(dark,flame);
+   // Broken copper sun. The same ember reappears on Baal's chest.
+   const halo=group('head','ember-sun'),brooch=group('spine','ember-seal');
+   put(halo,loop,bronze,0,.068,-.109,.199,.199,.13);
    for(let i=-3;i<=3;i++){
-    const x=i*.078;
-    if(i){
-     rod(lamp,brass,[0,.314-.051*Math.abs(i),.012],[x,.346,.012],.012);
-     rod(lamp,brass,[x,.335,.012],[x,.452,.012],.012);
-    }
-    put(lamp,pipe,brass,x,.448,.012,.026,.034,.026);
-    put(lamp,cone,flame,x,.49,.012,.015,.064,.015);
+    const a=.52*i;
+    put(halo,plate,i%2?bronze:flame,Math.sin(a)*.215,.068+Math.cos(a)*.215,-.109,.027,.059,.022,0,0,-a);
    }
+   put(brooch,plate,bronze,0,.291,.154,.074,.111,.04);
+   put(brooch,plate,flame,0,.291,.184,.033,.067,.022);
    const crown=group('head','baal-horns',2),chest=group('spine','baal-obsidian',2);
    for(const sign of [-1,1]){
     put(crown,cone,bronze,.135*sign,.126,-.035,.068,.247,.067,-.25,0,-sign*1.04);
@@ -226,6 +226,21 @@
    put(prop,slab,bronze,0,-.076,.025,.048,.109,.041);
   }
   if(level===8){blade('L',false);blade('R',false)}
+  if(level===9){
+   const cold=skin('screen-cyan',0x69f3fa,.24,.1,0x0cc1cc);
+   const display=group('head','executive-terminal'),badge=group('spine','access-card');
+   put(display,slab,dark,0,.039,.013,.224,.228,.226);
+   put(display,slab,black,0,.039,.13,.206,.161,.019);
+   for(let i=-3;i<=3;i++)
+    put(display,slab,cold,.024*i,.045,.142,.011,.021+.08*Math.abs(Math.cos(i*1.1)),.005);
+   put(badge,slab,steel,.078,.304,.15,.091,.119,.021,.09,.16,.09);
+   put(badge,slab,cold,.078,.33,.166,.074,.012,.01,.09,.16,.09);
+   for(const side of ['L','R']){
+    const sleeve=group('fore'+side,'director-cuff-'+side);
+    put(sleeve,pipe,dark,0,-.214,0,.053,.08,.055);
+    put(sleeve,pipe,cold,0,-.218,0,.054,.013,.056);
+   }
+  }
   // Heraldic masks, enamel and shoulder pieces identify the five chamber roles.
   // Keep the eye colour visible in the shadows, even without bloom.
   if(level>=10){
@@ -261,28 +276,6 @@
      put(mantle,plate,enamel,sign*.013,-.012,0,.126,.082,.142);
      put(mantle,pipe,glow,0,-.074,0,.085,.014,.089);
     }
-   }
-  }
-  if(boss?.footwear==='white_adidas_3stripes'){
-   // Three diagonal stripes on both side panels of each standard shoe.
-   const stripes=geo('white_adidas_3stripes',()=>{
-    const p=[],ix=[];
-    for(const sign of [-1,1])for(let n=0;n<3;n++){
-     const base=p.length/3,z=.049+n*.029;
-     for(let j=0;j<=4;j++){
-      const u=j/4,at=z-.038*u,high=.052-.47*Math.max(0,at-.024);
-      const x=sign*(.0565+.014*at-.015*u),y=-.05+(high+.05)*u;
-      p.push(x,y,at-.008,x,y,at+.008);
-      if(j){const k=base+2*j;ix.push(k-2,k-1,k,k,k-1,k+1)}
-     }
-    }
-    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));
-    g.setIndex(ix);g.computeVertexNormals();return g;
-   });
-   const trim=mat('sneaker-stripes',()=>new T.MeshStandardMaterial({color:0x09090a,side:T.DoubleSide,roughness:.65}));
-   for(const side of ['L','R']){
-    const g=group('foot'+side,'white_adidas_3stripes_'+side);
-    g.add(new T.Mesh(stripes,trim));
    }
   }
   for(const entry of parts)batch(entry.g);
@@ -323,7 +316,12 @@
    if(elite){
     for(let i=0;i<veins.length;i++)veins[i].scale.setScalar(1.008+.025*Math.sin(t*7-i*.78));
    }
-   if(second)for(let i=0;i<flames.length;i++)flames[i].scale.y=.155+.047*Math.sin(16*t+3*i)+.018*Math.cos(23*t);
+   if(second){
+    if(transformedAt===null)transformedAt=t;
+    const growth=T.MathUtils.smoothstep(t-transformedAt,0,.42);
+    for(const p of parts)if(p.phase===2)p.g.scale.setScalar(.45+.55*growth);
+    for(let i=0;i<flames.length;i++)flames[i].scale.y=.155+.047*Math.sin(16*t+3*i)+.018*Math.cos(23*t);
+   }
    if(!voice)return;
    const s=(audio?audio.currentTime:performance.now()/1000)-start;
    if(s>=voice.duration||damage?.missing('head')){stopSpeaking();return}

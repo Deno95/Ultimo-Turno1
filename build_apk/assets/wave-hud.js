@@ -3,8 +3,7 @@
  'use strict';
  const ring = document.getElementById('waveRing');
  const key = 'turno.waveHaptics';
- let enabled = false;
- try { enabled = localStorage.getItem(key) === '1' } catch (_) {}
+ let enabled = window.UTProfile.read(key,'0') === '1';
 
  function settings(parent) {
   if (!window.TurnoHaptics?.waveReady && !window.navigator?.vibrate) return;
@@ -18,7 +17,7 @@
   check.checked = enabled;
   check.onchange = () => {
    enabled = check.checked;
-   try { localStorage.setItem(key, enabled ? '1' : '0') } catch (_) {}
+   window.UTProfile.write(key, enabled ? '1' : '0');
   };
   row.append(text, check);
   parent.append(row);
