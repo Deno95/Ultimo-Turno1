@@ -65,6 +65,13 @@ for(const [kind,wid,depth] of [['house',22,22],['office',17,19],['ship',11,28],[
  const fx=w.destructionStats();
  assert(fx.fallenSlabs>0&&fx.rubble>25&&fx.rubble<=1536);
  assert.equal(fx.panels+fx.fragments+fx.dust,0);
+ if(kind==='ship'){
+  const mesh=scene.getObjectByName('Collapse rubble'),m=new T.Matrix4();
+  for(let i=0;i<mesh.count;i++){
+   mesh.getMatrixAt(i,m);
+   assert(w.tile(0,m.elements[12],m.elements[14]),'debris hovering outside the hull');
+  }
+ }
  assert(!w.probe({...w.spawn,y:.1},{x:0,y:1,z:0},50),'overhead debris still blocking');
  const s=new T.Scene(),client=g.ArcWorld.create(kind,s);
  client.bindReplica(true);client.applyScene(w.sceneFrame(),{debris(){}});

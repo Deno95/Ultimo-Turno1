@@ -1411,13 +1411,13 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  }
  function diagonal(k,x,z,w,d,h,angle,col,container=false){
   const y=k*H,s=Math.sin(angle),c=Math.cos(angle);
-  shape(k,'box','metal',col,x,y+h/2,z,w,h,d,0,angle);
+  const anchor={x,z,w,h,d,angle},first=shape(k,'box','metal',col,x,y+h/2,z,w,h,d,0,angle);
   // Short overlapping collision prisms follow the rotated long axis.
   const n=Math.ceil(w/.42);
   for(let i=0;i<n;i++){
    const t=w*((i+.5)/n-.5);
    const hw=(Math.abs(c)*w/n+Math.abs(s)*d)/2,hd=(Math.abs(s)*w/n+Math.abs(c)*d)/2;
-   addSolid(x+c*t,y,z-s*t,hw*2,h,hd*2);
+   addSolid(x+c*t,y,z-s*t,hw*2,h,hd*2).rigidAnchor=anchor;
    if(container)protect(k,x+c*t-hw,x+c*t+hw,z-s*t-hd,z-s*t+hd);
   }
   if(container)for(const side of [-1,1]){
@@ -1427,6 +1427,9 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    }
    for(const dy of [.1,h-.1])shape(k,'box','metal','#263744',x+s*side*d/2,y+dy,z+c*side*d/2,w,.11,.13,0,angle);
   }
+  // The ribs and short collision prisms belong to one rigid container.
+  const list=batches[k].get(first.key);
+  for(let i=first.index;i<list.length;i++)list[i].rigidAnchor=anchor;
  }
  function engine(k,x,z){
   const y=k*H;
@@ -3453,7 +3456,12 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  build();indexOpenings();
  demolition=host.UTDemolition?.create({
   T,root,kind,W,D,H,count,batches,panels,props:destructibleProps,solids,slabs,doors,verticalRefs,verticalSolids,
-  ground(x,z,below){return Math.max(0,projectGround({x,y:below-.33,z}).y)},
+  ground(x,z,below){
+   // The sea shader has a mean waterline at -1.6. There is no invisible
+   // extension of the walking surface outside the tapered bow or stern.
+   if(ship&&!tile(0,x,z))return -1.6;
+   return Math.max(0,projectGround({x,y:below-.33,z}).y);
+  },
   visible:visibleInstance,hide:hideSingle,
   removeProp(p){
    if(p.sill){

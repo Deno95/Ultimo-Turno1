@@ -88,7 +88,7 @@
   const vec=new T.Vector3(),scale=new T.Vector3(),q=new T.Quaternion(),m=new T.Matrix4();
   const spin=new T.Quaternion(),up=new T.Vector3(0,1,0);
   const clay=new T.Color(0xa16042),mortar=new T.Color(0x958c7c),powder=new T.Color(0xc9bdab);
-  const sample=(x,z,y)=>Math.max(0,ground?.(x,z,y)||0);
+  const sample=(x,z,y)=>ground?.(x,z,y)??0;
   let seed=81253,dirty=false,seen=0,recheck=0,pressure=0;
   function batch(name,geometry,material,cap){
    const mesh=new T.InstancedMesh(geometry,material,cap);
@@ -150,6 +150,7 @@
    resize(clouds,dust.length);
   }
   function settle(b,floor,index){
+   if(floor<0)return; // Debris overboard sinks instead of resting on the water.
    // Reservoir sampling keeps earlier rooms represented when the entire
    // map is flattened. No time-based fading or recycling of old rooms.
    if(index===undefined){
@@ -241,6 +242,8 @@
    const dx=spec.dx||0,dz=spec.dz||0,len=Math.hypot(dx,dz);
    p.dx=len?dx/len:1;p.dz=len?dz/len:0;
    p.axis.set(p.dz,0,-p.dx);
+   p.yaw=spec.yaw||0;
+   if(p.yaw)p.q.setFromAxisAngle(up,p.yaw);
    p.arm=.5*(slab?Math.abs(p.dx)*p.w+Math.abs(p.dz)*p.d:p.h);
    p.initialBase=Math.max(.02,p.y-p.h*.5+.02);
    p.floor=sample(p.x,p.z,p.initialBase);
@@ -272,6 +275,7 @@
     p.vy-=G*dt;p.y+=p.vy*dt;
    }
    p.q.setFromAxisAngle(p.axis,p.angle);
+   if(p.yaw)p.q.multiply(q.setFromAxisAngle(up,p.yaw));
    // A diagonal wall's corner sweeps below its pivot. Let it tip from a
    // grounded edge instead of fragmenting on the first frame.
    const base=p.y-extent(p);
@@ -285,8 +289,9 @@
    spin.setFromAxisAngle(b.axis,b.speed*dt);b.q.premultiply(spin);
    if(b.bounces)b.q.slerp(q.setFromAxisAngle(up,b.angle),Math.min(1,dt*15));
    const radius=extent(b);
-   if(b.y-radius>b.floor+.015&&b.age<4)return false;
-   b.floor=sample(b.x,b.z,b.floor+.025);
+   if(b.y-radius>Math.max(0,b.floor)+.015&&b.age<4)return false;
+   b.floor=sample(b.x,b.z,Math.max(0,b.floor)+.025);
+   if(b.floor<0)return b.y+radius<b.floor||b.age>=4;
    if(b.y-radius>b.floor+.015&&b.age<4)return false;
    b.y=b.floor+radius;
    if(b.chunk){

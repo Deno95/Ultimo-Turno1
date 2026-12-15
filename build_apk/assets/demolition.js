@@ -55,7 +55,8 @@ function create(env){
   const w=q.x2-q.x1,d=q.z2-q.z1,h=q.y2-q.y1;
   const k=level(q.y1+.01),pieces=[];
   parts(q.x1,q.x2,q.z1,q.z2,w>1.55,d>1.55,(x,z,w,d)=>{
-   const b=at(x,k,z);
+   const b=q.rigidAnchor?at(q.rigidAnchor.x,k,q.rigidAnchor.z):at(x,k,z);
+   if(q.rigidAnchor)q.bay=b.i;
    const part={x1:x-w/2,x2:x+w/2,z1:z-d/2,z2:z+d/2,y1:q.y1,y2:q.y2};
    pieces.push(part);b.solids.push({q,part,pieces});
    if(q.wallAlong!==undefined||h>H*.60||q.sectorGate)b.load=true;
@@ -79,6 +80,7 @@ function create(env){
   for(let i=0;i<n;i++){
    const original={k,key:name,index:i},id=key(original);
    if(owned.has(id)||verticalRefs.has(id))continue;
+   const anchor=list[i].rigidAnchor;
    const [matrix,color]=list[i],m=matrix.elements,x=m[12],y=m[13],z=m[14];
    const w=Math.abs(m[0])+Math.abs(m[4])+Math.abs(m[8]),h=Math.abs(m[1])+Math.abs(m[5])+Math.abs(m[9]),
     d=Math.abs(m[2])+Math.abs(m[6])+Math.abs(m[10]);
@@ -100,9 +102,9 @@ function create(env){
     }
     first=false;
     const hanging=!slab&&y>H*(storey+1)-.55&&h<.55&&!ship;
-    const b=at(cx,hanging&&at(cx,storey+1,cz).hull?storey+1:storey,cz);
+    const b=anchor?at(anchor.x,storey,anchor.z):at(cx,hanging&&at(cx,storey+1,cz).hull?storey+1:storey,cz);
     const ref={k,key:name,index};
-    b.refs.push({ref,x:cx,y,z:cz,w:cw,h,d:cd,color,type,slab});
+    b.refs.push({ref,x:cx,y,z:cz,w:cw,h,d:cd,color,type,slab,anchor});
     if(!slab&&upright&&h>H*.78&&type!=='glass')b.load=true;
     // Unregistered scenery (trim, shelves, ceiling fittings) can also
     // receive direct hits. Soft effects and paper-thin floor decals cannot.
@@ -291,9 +293,16 @@ function create(env){
    env.removeDoor(l);
   }
   let tiny=0;
-  for(const {ref,x,y,z,w,h,d,color,type,slab} of b.refs){
+  for(const {ref,x,y,z,w,h,d,color,type,slab,anchor} of b.refs){
    if(!env.visible(ref))continue;
    env.hide(ref);
+   if(anchor){
+    if(animate&&x===anchor.x&&z===anchor.z&&Math.abs(h-anchor.h)<.001){
+     fx?.drop({kind:anchor.d>1?'prop':'wall',x,y,z,w:anchor.w,h,d:anchor.d,yaw:anchor.angle,
+      color,material:'metal',dx:b.dx,dz:b.dz,seed:9173*(b.i+1)+ ++order});
+    }
+    continue;
+   }
    if(!slab&&(h>1.3||w*d*h>.22||tiny++<2))drop(h>1.3?'wall':'prop',x,y,z,w,h,d,color,type);
   }
   for(const node of b.nodes)node.visible=false;
