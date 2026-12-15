@@ -75,7 +75,9 @@ function phone(variant="A"){
  ctx.ArcEconomy={customHero:p.appearance};
  p.relay=ctx.UTRelay;assert(p.relay?.available());
  p.link=ctx.UTCoop.create({
+  loadout(){return p.loadout},
   status(kind,data){
+   if(kind==='lobby')p.lobby=clean(data);
    if(kind==='waiting')p.waiting=clean(data);
    if(kind==='reconnecting')p.seconds=data.seconds;
    if(kind==='restored')p.restored=(p.restored||0)+1;
@@ -84,7 +86,7 @@ function phone(variant="A"){
   },
   async load(meta){p.setup=clean(meta);if(!meta.host)await sleep(70)},
   begin(){p.begun++},
-  input(a){p.inputs.push(clean(a))},
+  input(a,seat){p.inputs.push(clean(a));(p.seats??=[]).push(seat)},
   frame(f,snap){p.frames.push(clean(f));if(snap)p.snapped=true;return true},
   snapshot(){return {test:'full-state',hp:50,level:p.stage}},
   pause(on){p.pauses.push(on)},
@@ -115,6 +117,10 @@ async function run(){
  const peers=[];
  try{
   await boot();
+  if(process.argv.includes('--squad')){
+   for(const count of [3,4])await squad(peers,count);
+   return;
+  }
   const a=phone(),b=phone();peers.push(a,b);
   await connect(a,b);
   const inputs=[],frames=[];
@@ -140,7 +146,7 @@ async function run(){
   await until(()=>b.results.length,'shared result');
   assert.deepEqual(a.results,[[true,stats]]);assert.deepEqual(a.results.map(([won,score])=>[won,mirrored(score)]),b.results);
   const players=[a,b];
-  const quotas=[12,24,36,42,48,54,60,66,72,78,84,90,96];
+  const quotas=[12,24,36,42,48,54,60,66,72,72,77,82,86];
   // Defeat, then retry aboard the ship. Keep the same two sockets throughout.
   const stages=[2,3,4,5,6,6,7,8,9,10,11,12,13];
   for(const [i,stage] of stages.entries()){
@@ -240,3 +246,72 @@ async function run(){
  }
 }
 run().catch(e=>{console.error(e);process.exitCode=1});
+
+// Separate invocation to stay below the per-IP connection limit in CI.
+// node relay/test_online.cjs --squad, same unmodified two-socket server.
+async function squad(peers,count){
+ const team=Array.from({length:count},()=>phone());
+ peers.push(...team);
+ const a=team[0],guests=team.slice(1),heroes=['salo','custom','skanderbeg','aaron'];
+ for(const [seat,p] of team.entries())p.loadout={
+  boosts:{speed:seat,damage:4-seat,reload:0},skTier:3,saw:seat===1};
+ assert(a.link.host(heroes[0],a.relay,10,count));
+ await until(()=>a.waiting,'all guest invitations');
+ assert.equal(a.waiting.joined,1);
+ const codes=a.waiting.codes;
+ assert.equal(new Set(codes).size,count-1);
+ for(let i=count-1;i>0;i--){
+  const p=team[i];
+  assert(p.link.join('',codes[i-1],heroes[i],p.relay));
+  if(i>1){
+   await until(()=>a.waiting.joined===count-i+1&&p.lobby,'lobby');
+   assert(a.waiting.taken[i-1]);assert.equal(p.lobby.count,count);
+   assert(team.every(g=>!g.begun));
+  }
+ }
+ await until(()=>team.every(p=>p.begun===1),'squad loading barrier');
+ for(const [seat,p] of team.entries()){
+  assert.equal(p.setup.seat,seat);
+  assert.deepEqual(p.setup.roster.map(x=>x.id),heroes.slice(0,count));
+  assert.deepEqual(p.setup.roster,a.setup.roster);
+  assert.deepEqual(p.setup.roster[1].custom,team[1].appearance);
+  assert.equal(p.setup.roster[2].skTier,3);assert.equal(p.setup.roster[1].saw,true);
+  assert.equal(p.setup.roster[seat].boosts.speed,seat);
+ }
+ const input=i=>[i/10,0,.25,0,1,0,0,0,0,0,1,4,0];
+ const frames=Array.from({length:20},(_,i)=>({t:i+1,sample:'1,'.repeat(8192)}));
+ for(const frame of frames){
+  for(const [i,p] of guests.entries())assert(p.link.sendInput(input(i+1)));
+  assert(a.link.sendFrame(frame));await sleep(50);
+ }
+ await until(()=>guests.every(p=>p.frames.length===frames.length)&&a.inputs.length===guests.length*frames.length,'squad exchange');
+ for(const p of guests)assert.deepEqual(p.frames,frames);
+ a.inputs.forEach((v,i)=>assert.deepEqual(v,input(a.seats[i])));
+ assert(team[2].link.setPaused(true));
+ await until(()=>team.every(p=>p.link.paused),'remote pause');
+ assert(a.link.setPaused(false));await until(()=>team.every(p=>!p.link.paused),'resume all');
+ // Healthy channels pause together; the affected one receives a full snapshot.
+ team[1].socket.close();
+ await until(()=>team.every(p=>p.link.paused),'temporary network outage');
+ await until(()=>team[1].snapped&&team.every(p=>!p.link.paused),'guest sync');
+ if(count===4){
+  team[2].socket.close();team[3].socket.close();
+  await until(()=>team[2].snapped&&team[3].snapped&&team.every(p=>!p.link.paused),'simultaneous recovery');
+ }
+ const total=72+10*(count-2);
+ const stats=team.map((_,seat)=>({level:10,kills:total,mode:'coop',score:420,personalKills:seat?1:total-count+1,
+  mateKills:seat?total-1:count-1,rescues:seat===2?1:0,mateRescues:seat===2?0:1}));
+ assert(a.link.end(true,stats));
+ await until(()=>guests.every(p=>p.results.length),'individual stats');
+ for(const [i,p] of team.entries())assert.deepEqual(p.results,[[true,stats[i]]]);
+ team[1].loadout.saw=false;
+ for(const p of team.slice(0,-1))assert(p.link.next());
+ await sleep(100);assert(team.every(p=>p.begun===1));
+ assert(team.at(-1).link.next());
+ await until(()=>team.every(p=>p.begun===2),'full ready barrier');
+ for(const p of team){
+  assert.equal(p.setup.level,11);assert.equal(p.setup.roster[1].saw,false);assert.deepEqual(p.errors,[]);
+  p.link.leave();
+ }
+ console.log('OK · real loopback sockets, '+count+' players, per-seat codes, 20 × 16 KiB, pause, recovery, stats, consumable and next level');
+}

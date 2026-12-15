@@ -4,10 +4,11 @@
  'use strict';
  // Game and resume protocols have different lifetimes. Negotiate the game
  // first so a 2.0 player sees the familiar version error before loading.
- const VERSION='UT/2.1/6',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
+ const VERSION='UT/2.2/7',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
  // Standalone WebViews and tests can establish a link before loading Three.
- const quotas=[12,24,36,42,48,54,60,66,72,78,84,90,96];
- const quota=(level,variant)=>host.ArcCombat?.coopQuota?.(level,variant)??(level===13&&variant==='B'?58:quotas[level-1]);
+ const quotas=[12,24,36,42,48,54,60,66,72,72,77,82,86];
+ const quota=(level,variant,count)=>host.ArcCombat?.coopQuota?.(level,variant,count)??
+  ((level===13&&variant==='B'?58:quotas[level-1])+(count-2)*10);
  const validLevel=n=>Number.isInteger(n)&&n>=1&&n<=quotas.length;
  const validSeed=n=>Number.isInteger(n)&&n>=1&&n<=0x7fffffff;
  // Shape at the transport boundary, control ranges in UTCoopGame.input.
@@ -61,17 +62,45 @@
   else seed[0]=Math.random()*0x100000000;
   return (seed[0]&0x7fffffff)||1;
  }
+ const rank=(value,max)=>Number.isInteger(value)&&value>=0&&value<=max;
+ const validCount=count=>rank(count,4)&&count>=2;
+ function validHero(p){
+  if(!record(p)||!hero(p.id)||Object.keys(p).length!==5||typeof p.saw!=='boolean'||p.id==='skanderbeg'&&p.saw||
+    !rank(p.skTier,p.id==='skanderbeg'?3:0)||!record(p.boosts)||Object.keys(p.boosts).length!==3||
+    !['damage','speed','reload'].every(k=>rank(p.boosts[k],4)))return false;
+  return p.id==='custom'?customOK(p.custom):p.custom===null;
+ }
+ function sameHero(a,b){
+  return a.id===b.id&&a.skTier===b.skTier&&a.saw===b.saw&&
+   Object.keys(a.boosts).every(k=>a.boosts[k]===b.boosts[k])&&
+   (!a.custom||Object.keys(a.custom).every(k=>a.custom[k]===b.custom[k]));
+ }
+ const peer=seat=>({seat,connected:false,hello:false,transportReady:false,ready:false,
+  incoming:0,lastReceived:0,lastSent:0,lastGame:0,blocked:null,retry:null,pending:[],recovery:null});
+ const frozen=s=>s.peers.some(p=>p.recovery);
+ const ready=s=>s.peers.every(p=>p.ready);
+ const refresh=s=>{for(const p of s.peers)p.lastGame=now()};
  let recipient=null;
  function create(cb={}){
   let session=null;
+  function localHero(id){
+   const profile=host.UTProfile;
+   const opts=cb.loadout?.(id);
+   const b=opts?.boosts??profile?.boosts?.(id)??{};
+   return {id,custom:id==='custom'?host.ArcEconomy?.customHero:null,
+    skTier:id==='skanderbeg'?opts?.skTier??profile?.skTier?.()??0:0,
+    boosts:{damage:b.damage??0,speed:b.speed??0,reload:b.reload??0},
+    saw:id!=='skanderbeg'&&!!(opts?.saw??profile?.sawArmed?.())};
+  }
   function leave(){
    const s=session;
    if(!s)return;
    session=null;
    if(recipient===s)recipient=null;
-   clearInterval(s.timer);clearTimeout(s.retry);
+   clearInterval(s.timer);
+   for(const p of s.peers)clearTimeout(p.retry);
    try{s.lan.close()}catch(_){}
-   if(s.recovery)cb.status?.('restored',{phase:s.phase,paused:s.paused});
+   if(frozen(s))cb.status?.('restored',{phase:s.phase,paused:s.paused});
   }
   function stop(s,message){
    if(session!==s)return false;
@@ -80,93 +109,109 @@
    if(show)cb.closed?.(message);
    return false;
   }
-  // Drop a superseded sample on backpressure. Control messages (start, pause,
-  // result) keep their order and get up to two seconds to clear the native queue.
-  function write(s,text){
+  // Each wire has an independent bounded FIFO. A congested guest drops stale
+  // high-frequency samples, never the level, pause or result of another guest.
+  function write(s,p,text){
    try{
-    if(s.lan.send(text)){s.lastSent=now();s.blocked=null;return true}
+    if(s.multi?s.lan.sendTo(p.seat,text):s.lan.send(text)){p.lastSent=now();p.blocked=null;return true}
    }catch(_){return stop(s,FAILED)}
-   if(s.recovery?.step==='waiting')return false;
+   if(p.recovery?.step==='waiting')return false;
    const t=now();
-   if(s.blocked===null)s.blocked=t;
-   if(t-s.blocked>=2000)stop(s,FAILED);
+   if(p.blocked===null)p.blocked=t;
+   if(t-p.blocked>=2000)stop(s,FAILED);
    return false;
   }
-  function retry(s){
+  function retry(s,p){
    if(session!==s)return;
-   s.retry=null;
-   while(s.pending.length){
-    if(!write(s,s.pending[0])){
-     if(session===s&&s.recovery?.step!=='waiting')s.retry=setTimeout(()=>retry(s),50);
+   p.retry=null;
+   while(p.pending.length){
+    if(!write(s,p,p.pending[0])){
+     if(session===s&&p.recovery?.step!=='waiting')p.retry=setTimeout(()=>retry(s,p),50);
      return;
     }
-    s.pending.shift();
+    p.pending.shift();
    }
   }
-  function send(s,type,value=null,important=true){
-   if(!s||s!==session||!s.connected||(!important&&s.pending.length))return false;
-   if(s.recovery&&!type.startsWith('sync'))return false;
+  // A single encode for all recipients, including the full snapshot. Gaps in
+  // the monotonic sequence are legitimate (personal messages, dropped samples).
+  function send(s,type,value=null,important=true,only=null){
+   if(session!==s)return false;
    let text;
-   // Preserve the legacy hello envelope so an old app can explain the
-   // version mismatch. Subsequent packets belong to one level attempt.
    const message=[type,++s.outgoing,value];
    if(type!=='hello')message.push(s.round);
    try{text=JSON.stringify(message)}catch(_){return stop(s,INVALID)}
    if(!fits(text))return stop(s,'Dati di gioco troppo grandi. Ricreate la stanza.');
-   if(!s.pending.length&&write(s,text))return true;
-   if(!important||s!==session||s.recovery?.step==='waiting')return false;
-   if(s.pending.length>=8)return stop(s,FAILED);
-   s.pending.push(text);
-   if(s.retry===null)s.retry=setTimeout(()=>retry(s),50);
-   return true;
+   let sent=false;
+   for(const p of s.peers){
+    if(session!==s)return false;
+    if((only&&only!==p)||!p.connected||!important&&p.pending.length)continue;
+    if(p.recovery&&!type.startsWith('sync'))continue;
+    if(!p.pending.length&&write(s,p,text)){sent=true;continue}
+    if(!important||s!==session||p.recovery?.step==='waiting')continue;
+    if(p.pending.length>=8)return stop(s,FAILED);
+    p.pending.push(text);
+    if(p.retry===null)p.retry=setTimeout(()=>retry(s,p),50);
+    sent=true;
+   }
+   return sent&&session===s;
   }
   function heartbeat(s){
    if(session!==s)return;
    const t=now();
-   if(s.recovery)return countdown(s);
+   if(frozen(s))countdown(s);
    if(t>s.deadline)return stop(s,s.phase==='opening'&&s.host?'Stanza scaduta. Creane una nuova.':TIMEOUT);
-   if(!s.connected)return;
-   // During the first draw a slow GPU may block its WebView. The loading
-   // deadline bounds that phase separately from the live heartbeat.
-   if(s.phase!=='loading'&&t-s.lastReceived>20000){
-    if(s.online&&s.lan.reconnect?.())return;
-    return stop(s,TIMEOUT);
+   for(const p of s.peers){
+    if(!p.connected||p.recovery||session!==s)continue;
+    if(!p.hello){
+     if(t-p.lastReceived>16000)return stop(s,TIMEOUT);
+     continue;
+    }
+    if(s.phase!=='loading'&&t-p.lastReceived>20000){
+     if(s.online&&s.lan.reconnect?.(p.seat))continue;
+     return stop(s,TIMEOUT);
+    }
+    if(s.phase==='live'&&!frozen(s)&&(!s.paused&&t-p.lastGame>20000||t>s.pauseDeadline))return stop(s,TIMEOUT);
+    if(t-p.lastSent>=4000)send(s,'ping',null,false,p);
    }
-   // A live socket can keep sending pings after its simulation stalls. Only
-   // inputs / frames count as progress, except during an acknowledged pause.
-   if(s.phase==='live'&&(!s.paused&&t-s.lastGame>20000||t>s.pauseDeadline))return stop(s,TIMEOUT);
-   if(t-s.lastSent>=4000)send(s,'ping',null,false);
   }
   function begin(s){
-   s.phase='live';s.deadline=s.pauseDeadline=Infinity;s.lastGame=now();
+   s.phase='live';s.deadline=s.pauseDeadline=Infinity;refresh(s);
    if(s.host&&!send(s,'go'))return;
    cb.begin?.();
+  }
+  function loading(s){
+   cb.status?.('loading',{local:s.localReady,peer:ready(s)});
+   if(session===s&&s.phase==='loading'&&s.host&&s.localReady&&ready(s)&&!frozen(s))begin(s);
   }
   async function load(s,continuing){
    try{
     const round=s.round;
-    s.localReady=s.peerReady=s.paused=false;
+    s.localReady=s.paused=false;
+    for(const p of s.peers)p.ready=false;
     s.phase='loading';s.deadline=now()+90000;
-    cb.status?.('connected',{level:s.level,host:s.host,variant:s.variant});
+    const mate=s.roster[s.host?1:0];
+    const game={level:s.level,host:s.host,variant:s.variant,count:s.count};
+    cb.status?.('connected',game);
     if(session!==s)return;
-    const ok=await cb.load?.({host:s.host,localId:s.local,mateId:s.mateId,mateCustom:s.mateCustom,
-     seed:s.seed,level:s.level,variant:s.variant,continuing});
-    if(session!==s||s.round!==round)return; // Never revive a superseded load.
+    const ok=await cb.load?.({...game,localId:s.local.id,mateId:mate.id,mateCustom:mate.custom,
+     seat:s.seat,roster:s.roster,seed:s.seed,continuing});
+    if(session!==s||s.round!==round)return;
     if(ok===false)throw Error();
     s.localReady=true;
-    cb.status?.('loading',{local:true,peer:s.peerReady});
-    if(send(s,'ready')&&s.host&&s.peerReady&&s.phase==='loading')begin(s);
+    send(s,'ready');
+    if(session===s)loading(s);
    }catch(_){stop(s,'Caricamento co-op non riuscito. Riprova.')}
   }
   function pause(s,on){
+   s.pauseDeadline=Infinity;
    if(s.paused===on)return true;
-   s.paused=on;s.pauseDeadline=Infinity;
-   if(!on)s.lastGame=now();
+   s.paused=on;
+   if(!on)refresh(s);
    if(s.host&&!send(s,'pause',on))return false;
    cb.pause?.(on);return true;
   }
   function validResult(s,won,stats){
-   const total=quota(s.level,s.variant);
+   const total=quota(s.level,s.variant,s.count);
    return typeof won==='boolean'&&record(stats)&&stats.mode==='coop'&&stats.level===s.level&&
     Number.isInteger(stats.kills)&&stats.kills>=0&&stats.kills<=total&&(!won||stats.kills===total)&&
     ['personalKills','mateKills','rescues','mateRescues'].every(k=>Number.isSafeInteger(stats[k])&&stats[k]>=0&&stats[k]<1e6)&&
@@ -174,93 +219,119 @@
     Number.isSafeInteger(stats.score)&&stats.score>=0&&Object.keys(stats).length===8;
   }
   function finish(s,won,stats){
-   if(!validResult(s,won,stats))return stop(s,INVALID);
-   // Keep the accepted, host-ordered result until both players advance. If
-   // the connection drops during delivery it replaces a gameplay snapshot.
+   if(s.host&&s.count===2&&validResult(s,won,stats))stats=[stats,{...stats,personalKills:stats.mateKills,
+    mateKills:stats.personalKills,rescues:stats.mateRescues,mateRescues:stats.rescues}];
+   if(!Array.isArray(stats)||stats.length!==s.count||stats.some(r=>!validResult(s,won,r)||r.kills!==stats[0].kills)||
+    stats.reduce((sum,r)=>sum+r.personalKills,0)!==stats[0].kills)return stop(s,INVALID);
    s.result=[won,stats];
    s.phase=won&&s.level===quotas.length?'complete':'result';
-   s.won=won;s.paused=s.localReady=s.peerReady=false;
+   s.won=won;s.paused=s.localReady=s.votesReady=false;
+   for(const p of s.peers)p.ready=false;
    if(s.host)send(s,'end',s.result);
    if(session!==s)return false;
-   cb.finish?.(won,s.host?stats:{...stats,personalKills:stats.mateKills,mateKills:stats.personalKills,
-    rescues:stats.mateRescues,mateRescues:stats.rescues});
+   cb.finish?.(won,stats[s.seat]);
    return true;
   }
-  function advance(s,level,seed){
+  function advance(s,level,seed,saw){
+   if(!Array.isArray(saw)||saw.length!==s.count||
+      saw.some((v,i)=>typeof v!=='boolean'||v&&!s.roster[i].saw)||saw[s.seat]!==s.localSaw)return stop(s,INVALID);
+   s.roster=s.roster.map((p,i)=>({...p,saw:saw[i]}));
    s.level=level;s.seed=seed;s.round++;s.result=null;
    load(s,s.won);
+   return true;
   }
   function readiness(s){
-   cb.status?.('ready',{local:s.localReady,peer:s.peerReady});
-   if(session!==s||s.phase!=='result'||!s.host||!s.peerReady||!s.localReady)return;
-   // The host chooses only the next random seed. Both phones independently
-   // derive the destination, including a retry of the final encounter.
+   // A host vote alone is not consent from the other two guests.
+   if(s.host&&s.multi&&!frozen(s)){
+    for(const p of s.peers){
+     const votes=s.localReady&&s.peers.every(other=>other===p||other.ready);
+     if(votes)send(s,'votes',true,true,p);
+    }
+   }
+   cb.status?.('ready',{local:s.localReady,peer:ready(s)&&(s.host||s.count===2||s.votesReady)});
+   if(session!==s||s.phase!=='result'||!s.host||!ready(s)||!s.localReady||frozen(s))return;
    const level=s.level+Number(s.won);
    let seed=chooseSeed();
    if(seed===s.seed)seed=seed%0x7fffffff+1;
-   if(send(s,'advance',[level,seed]))advance(s,level,seed);
+   const saw=[s.localSaw,...s.peers.map(p=>p.saw)];
+   if(send(s,'advance',[level,seed,saw]))advance(s,level,seed,saw);
   }
   function next(){
    const s=session;
-   if(s?.phase!=='result'||s.localReady||!send(s,'next'))return false;
+   if(s?.phase!=='result'||s.localReady||frozen(s))return false;
+   s.localSaw=s.roster[s.seat].saw&&localHero(s.local.id).saw;
+   if(!send(s,'next',s.localSaw))return false;
    s.localReady=true;readiness(s);return session===s;
   }
-  // The relay reserves both seats, never the game itself. Only a surviving
-  // host process can resume a match. Discard inputs and queued control messages
-  // from the old socket before the two clients exchange their current state.
+  // During a transport recovery all healthy links stay open and paused.
+  // Reserve each seat independently, resume the room after the last sync.
   function countdown(s){
-   const seconds=Math.ceil((s.recovery.until-now())/1000);
+   const until=Math.min(...s.peers.map(p=>p.recovery?.until??Infinity));
+   const seconds=Math.ceil((until-now())/1000);
    if(seconds<=0)return stop(s,'Tempo di rientro scaduto. Crea una nuova stanza.');
    cb.status?.('reconnecting',{seconds,phase:s.phase});
   }
-  function interrupt(s,remaining){
-   if(!s.connected||!s.online||s.phase==='hello')return stop(s,FAILED);
+  function interrupt(s,p,remaining){
+   if(!p.hello||!s.online||s.phase==='opening')return stop(s,FAILED);
    if(!Number.isFinite(remaining)||remaining<=0||remaining>30000)return stop(s,TIMEOUT);
-   clearTimeout(s.retry);s.retry=null;s.pending.length=0;s.blocked=null;
-   const first=!s.recovery;
-   const until=Math.min(s.recovery?.until??Infinity,now()+remaining);
-   s.recovery={until,step:'waiting'};
-   if(first&&s.phase==='live')cb.pause?.(true);
+   clearTimeout(p.retry);p.retry=null;p.pending.length=0;p.blocked=null;
+   const first=!frozen(s);
+   const until=Math.min(p.recovery?.until??Infinity,now()+remaining);
+   p.recovery={until,step:'waiting'};
+   if(first&&s.phase==='live'){
+    if(s.host)send(s,'pause',true);
+    cb.pause?.(true);
+   }
    countdown(s);
   }
-  function restore(s){
-   if(!s.recovery||s.recovery.step!=='waiting')return stop(s,INVALID);
-   s.recovery.step='sync';
+  function restore(s,p){
+   if(p.recovery?.step!=='waiting')return stop(s,INVALID);
+   p.recovery.step='sync';
+   p.recovery.readySent=s.localReady;
    if(!s.host)return;
-   const state={phase:s.phase,level:s.level,seed:s.seed,paused:s.paused,ready:s.localReady};
+   const state={phase:s.phase,level:s.level,seed:s.seed,paused:s.paused,ready:s.localReady,
+     saw:s.roster.map(m=>m.saw)};
    if(s.phase==='live'){
     state.frame=cb.snapshot?.();
     if(!state.frame)return stop(s,FAILED);
    }else if(s.result)state.result=s.result;
-   send(s,'syncState',state);
+   send(s,'syncState',state,true,p);
   }
-  function release(s){
-   s.recovery=null;
-   s.lastGame=s.lastReceived=now();s.pauseDeadline=Infinity;
+  function release(s,p){
+   const notify=s.phase==='loading'&&s.localReady&&!p.recovery.readySent;
+   p.recovery=null;
+   p.lastGame=p.lastReceived=now();s.pauseDeadline=Infinity;
+   if(notify)send(s,'ready',null,true,p);
+   if(frozen(s))return;
    cb.status?.('restored',{phase:s.phase,paused:s.paused});
-   if(s.phase==='live')cb.pause?.(s.paused);
-   else if(s.phase==='loading'){
-    // Both clients announce readiness again, including loads completed while offline.
-    s.peerReady=false;s.deadline=now()+90000;
-    if(s.localReady)send(s,'ready');
+   if(s.phase==='live'){
+    refresh(s);
+    if(s.host)send(s,'pause',s.paused);
+    cb.pause?.(s.paused);
+   }else if(s.phase==='loading'){
+    s.deadline=now()+90000;
+    loading(s);
    }else if(s.phase==='result')readiness(s);
   }
-  function sync(s,key,data,round){
+  function sync(s,p,key,data,round){
    if(!Number.isSafeInteger(round)||round<1)return stop(s,INVALID);
-   const r=s.recovery;
+   const r=p.recovery;
    if(s.host){
-    if(key!=='syncAck'||r.step!=='sync'||round!==s.round||typeof data!=='boolean')return stop(s,INVALID);
-    s.peerReady=data;
-    if(send(s,'syncGo'))release(s);
+    if(key!=='syncAck'||r.step!=='sync'||round!==s.round||!Array.isArray(data)||data.length!==2||
+       data.some(v=>typeof v!=='boolean')||data[1]&&!s.roster[p.seat].saw)return stop(s,INVALID);
+    p.ready=data[0];p.saw=data[1];
+    if(send(s,'syncGo',s.peers.some(v=>v!==p&&v.recovery),true,p))release(s,p);
     return;
    }
-   if(key==='syncGo'&&r.step==='ack'&&round===s.round&&data===null)return release(s);
+   if(key==='syncGo'&&r.step==='ack'&&round===s.round&&typeof data==='boolean'){
+    if(data&&s.phase==='live')s.paused=true;
+    return release(s,p);
+   }
    if(key!=='syncState'||r.step!=='sync'||!record(data)||!safe(data)||
       typeof data.paused!=='boolean'||typeof data.ready!=='boolean')return stop(s,INVALID);
-   // The previous link may have closed between an advance and its delivery.
    if(s.phase==='result'&&round===s.round+1&&data.phase==='loading'&&
       data.level===s.level+Number(s.won)&&validSeed(data.seed)&&data.seed!==s.seed){
-    advance(s,data.level,data.seed);
+    if(!advance(s,data.level,data.seed,data.saw))return;
    }
    if(round!==s.round||data.level!==s.level||data.seed!==s.seed)return stop(s,INVALID);
    if(data.phase==='live'){
@@ -271,178 +342,203 @@
     if(!Array.isArray(data.result)||data.result.length!==2)return stop(s,INVALID);
     if(s.phase==='live'&&!finish(s,...data.result))return;
     if(s.phase!==data.phase||JSON.stringify(s.result)!==JSON.stringify(data.result))return stop(s,INVALID);
-    s.peerReady=data.ready;
-   }else if(s.phase!=='loading'||data.phase!=='loading')return stop(s,INVALID);
-   r.step='ack';
-   send(s,'syncAck',s.localReady);
+    p.ready=data.ready;
+   }else if(s.phase==='loading'&&data.phase==='loading')p.ready=data.ready;
+   else return stop(s,INVALID);
+   r.step='ack';r.readySent=s.localReady;
+   send(s,'syncAck',[s.localReady,s.localSaw]);
   }
-  function packet(s,text){
+  function waiting(s){
+   const codes=s.codes.slice(),taken=s.peers.map(p=>p.hello);
+   const joined=1+taken.filter(Boolean).length;
+   if(codes.every(codeOK)){
+    const code=codes.find((v,i)=>!taken[i])||codes[0];
+    cb.status?.('waiting',{ip:s.ip,code,codes,taken,online:s.online,level:s.level,count:s.count,joined});
+   }
+   for(const p of s.peers)if(p.hello)send(s,'lobby',joined,true,p);
+  }
+  function greet(s,p,data,seq){
+   if(!Array.isArray(data)||data.length!==3)return stop(s,INVALID);
+   if(data[0]!==VERSION)return stop(s,'Versioni incompatibili. Aggiornate il gioco su tutti i telefoni.');
+   const [,member,choice]=data;
+   if(!safe(member)||!validHero(member))return stop(s,INVALID);
+   if(s.host){
+    if(choice!==null)return stop(s,INVALID);
+    s.roster[p.seat]=member;
+   }else{
+    if(!Array.isArray(choice)||choice.length!==6||!validLevel(choice[0])||!validSeed(choice[1])||
+      !['A','B'].includes(choice[2])||!validCount(choice[4])||!rank(choice[5],choice[4]-1)||
+      choice[5]===0||quota(choice[0],choice[2],choice[4])!==choice[3])return stop(s,INVALID);
+    [s.level,s.seed,s.variant,,s.count,s.seat]=choice;
+    s.roster[0]=member;
+    s.deadline=now()+600000;
+   }
+   p.hello=true;p.incoming=seq;p.lastReceived=now();
+   // This separate handshake negotiates private reconnect tickets with an
+   // already deployed relay. It carries no profile or appearance information.
+   if(s.online&&!send(s,'hello',[RESUME_PROTOCOL,null,null],true,p))return;
+   if(!s.host)return;
+   if(!s.peers.every(v=>v.hello))return waiting(s);
+   if(send(s,'roster',s.roster))load(s,false);
+  }
+  function packet(s,p,text){
    if(!fits(text))return stop(s,INVALID);
-   const p=JSON.parse(text);
-   if(!Array.isArray(p))return stop(s,INVALID);
-   const [key,seq,data,round]=p;
+   const msg=JSON.parse(text);
+   if(!Array.isArray(msg))return stop(s,INVALID);
+   const [key,seq,data,round]=msg;
    if(!Number.isSafeInteger(seq)||seq<1||typeof key!=='string')return stop(s,INVALID);
-   if(seq<=s.incoming)return; // late or repeated sample
-   if(s.phase==='hello'){
-    if(key!=='hello'||p.length!==3||!Array.isArray(data)||data.length!==3)return stop(s,INVALID);
-    if(data[0]!==VERSION)return stop(s,'Versioni incompatibili. Aggiornate il gioco su entrambi i telefoni.');
-    const [,appearance,choice]=data;
-    const mateId=Array.isArray(appearance)?appearance[0]:appearance;
-    if(!hero(mateId))return stop(s,INVALID);
-    if(mateId==='custom'){
-     if(!Array.isArray(appearance)||appearance.length!==2||!customOK(appearance[1]))return stop(s,INVALID);
-     s.mateCustom=Object.freeze({...appearance[1]});
-    }else if(typeof appearance!=='string')return stop(s,INVALID);
-    if(s.host){
-     if(choice!==null)return stop(s,INVALID);
-    }else{
-     if(!Array.isArray(choice)||choice.length!==4||!validLevel(choice[0])||!validSeed(choice[1])||
-        !['A','B'].includes(choice[2])||quota(choice[0],choice[2])!==choice[3])return stop(s,INVALID);
-     [s.level,s.seed,s.variant]=choice;
-    }
-    s.mateId=mateId;s.incoming=seq;s.lastReceived=now();
-    // The deployed relay recognizes this transport greeting and returns
-    // separate, private resume tickets. No appearance or profile data is needed.
-    if(s.online&&!send(s,'hello',[RESUME_PROTOCOL,null,null]))return;
-    load(s,false);return;
+   if(seq<=p.incoming)return;
+   if(!p.hello){
+    if(key!=='hello'||msg.length!==3)return stop(s,INVALID);
+    return greet(s,p,data,seq);
    }
-   if(s.phase==='loading'&&s.online&&key==='hello'&&!s.transportReady&&p.length===3&&
+   if(s.online&&key==='hello'&&!p.transportReady&&msg.length===3&&
       Array.isArray(data)&&data.length===3&&data[0]===RESUME_PROTOCOL&&data[1]===null&&data[2]===null){
-    s.transportReady=true;s.incoming=seq;s.lastReceived=now();
-    return;
+    p.transportReady=true;p.incoming=seq;p.lastReceived=now();return;
    }
-   if(s.recovery){
-    if(p.length!==4)return stop(s,INVALID);
-    if(s.recovery.step==='waiting')return;
-    s.incoming=seq;
-    return sync(s,key,data,round);
+   if(p.recovery){
+    if(msg.length!==4)return stop(s,INVALID);
+    if(p.recovery.step==='waiting')return;
+    p.incoming=seq;
+    return sync(s,p,key,data,round);
    }
-   if(p.length!==4||!Number.isSafeInteger(round)||round<1||round>s.round)return stop(s,INVALID);
-   if(round<s.round)return; // delayed controls from a finished attempt
-   s.incoming=seq;s.lastReceived=now();
+   if(msg.length!==4||!Number.isSafeInteger(round)||round<1||round>s.round)return stop(s,INVALID);
+   if(round<s.round)return;
+   p.incoming=seq;p.lastReceived=now();
    if(key==='ping'&&data===null||s.phase==='complete')return;
-   if(s.phase==='result'){
-    // A guest may still be playing when the host sends the result.
-    if(s.host&&(key==='input'||key==='askPause')&&!s.peerReady)return;
-    if(!s.host&&key==='end'&&JSON.stringify(data)===JSON.stringify(s.result))return;
-    if(key==='next'&&data===null&&!s.peerReady){
-     s.peerReady=true;readiness(s);return;
+   if(s.phase==='opening'&&!s.host){
+    if(key==='lobby'&&validCount(data)&&data<s.count){
+     cb.status?.('lobby',{level:s.level,count:s.count,joined:data});return;
     }
-    if(!s.host&&key==='advance'&&s.localReady&&s.peerReady&&Array.isArray(data)&&data.length===2&&
+    if(key!=='roster'||!Array.isArray(data)||data.length!==s.count||!safe(data)||!data.every(validHero)||
+       !sameHero(s.local,data[s.seat])||!sameHero(s.roster[0],data[0]))return stop(s,INVALID);
+    s.roster=data;load(s,false);return;
+   }
+   if(s.phase==='result'){
+    if(s.host&&(key==='input'||key==='askPause')&&!p.ready)return;
+    if(!s.host&&key==='end'&&JSON.stringify(data)===JSON.stringify(s.result))return;
+    if(key==='votes'&&!s.host&&s.count>2&&data===true){
+     s.votesReady=true;readiness(s);return;
+    }
+    if(key==='next'&&typeof data==='boolean'&&!p.ready&&(!data||s.roster[s.host?p.seat:0].saw)){
+     p.ready=true;p.saw=data;readiness(s);return;
+    }
+    if(!s.host&&key==='advance'&&s.localReady&&p.ready&&Array.isArray(data)&&data.length===3&&
        data[0]===s.level+Number(s.won)&&validLevel(data[0])&&validSeed(data[1])&&data[1]!==s.seed){
-     advance(s,data[0],data[1]);return;
+     advance(s,...data);return;
     }
     return stop(s,INVALID);
    }
    if(s.phase==='loading'){
-    if(key==='ready'&&data===null&&!s.peerReady){
-     s.peerReady=true;
-     cb.status?.('loading',{local:s.localReady,peer:true});
-     if(s.host&&s.localReady)begin(s);
-     return;
+    if(key==='ready'&&data===null){
+     p.ready=true;loading(s);return;
     }
-    if(!s.host&&key==='go'&&data===null&&s.peerReady&&s.localReady){begin(s);return}
+    if(!s.host&&key==='go'&&data===null&&p.ready&&s.localReady){begin(s);return}
     return stop(s,INVALID);
    }
    if(s.phase!=='live')return stop(s,INVALID);
    if(key===(s.host?'askPause':'pause')&&typeof data==='boolean'){
-    pause(s,data);return;
+    if(frozen(s)||s.host&&s.paused===data)send(s,'pause',frozen(s)||s.paused,true,p);
+    else pause(s,data);
+    return;
    }
    if(!s.host&&key==='end'&&Array.isArray(data)&&data.length===2){
     finish(s,data[0],data[1]);return;
    }
-   // The game samples controls and snapshots at 20 Hz. TCP may deliver a batch
-   // together, so order is based on the sequence, never the arrival timestamp.
+   // The transport identifies the source. Never accept a player index in an
+   // input, or let a connected guest submit a frame or a score to the host.
    if(s.host&&key==='input'&&controls(data)){
-    if(s.paused)return;
-    if(cb.input?.(data)===false)return stop(s,INVALID);
-    s.lastGame=s.lastReceived;
+    if(s.paused||frozen(s))return;
+    if(cb.input?.(data,p.seat)===false)return stop(s,INVALID);
+    p.lastGame=p.lastReceived;
     return;
    }
    if(!s.host&&key==='frame'&&record(data)&&safe(data)){
     if(s.paused)return;
     if(cb.frame?.(data)===false)return stop(s,INVALID);
-    s.lastGame=s.lastReceived;
+    p.lastGame=p.lastReceived;
     return;
    }
    stop(s,INVALID);
   }
-  function receive(s,kind,text){
+  function receive(s,kind,text,seat=1){
    if(session!==s)return;
    try{
     if(kind==='closed')return stop(s,typeof text==='string'&&text.trim()?text.slice(0,200):FAILED);
-    if(kind==='reconnecting')return interrupt(s,text);
-    if(kind==='resumed')return restore(s);
+    if(!Number.isInteger(seat)||seat<1||seat>s.peers.length)return stop(s,INVALID);
+    const p=s.peers[seat-1];
+    if(kind==='reconnecting')return interrupt(s,p,text);
+    if(kind==='resumed')return restore(s,p);
     if(kind==='waiting'&&s.phase==='opening'&&s.host&&fits(text)){
      const room=JSON.parse(text);
      if(!record(room)||!codeOK(room.code))return stop(s,INVALID);
      if(s.online){
-      if(room.online!==true||room.ip!=='')return stop(s,INVALID);
-      // Start the invitation window only when the relay has issued a code.
-      s.deadline=now()+600000;
-      cb.status?.('waiting',{ip:'',online:true,code:room.code});
-     }else{
-      if(!privateIP(room.ip))return stop(s,INVALID);
-      cb.status?.('waiting',{ip:room.ip,code:room.code});
-     }
-     return;
+      if(room.online!==true||room.ip!==''||s.codes.includes(room.code))return stop(s,INVALID);
+      if(!s.codes.some(Boolean))s.deadline=now()+600000;
+     }else if(!privateIP(room.ip))return stop(s,INVALID);
+     s.ip=room.ip;s.codes[seat-1]=room.code;
+     return waiting(s);
     }
-    if(kind==='connected'&&s.phase==='opening'&&text===(s.host?'host':'guest')){
-     s.connected=true;s.phase='hello';s.lastReceived=now();s.deadline=s.lastReceived+16000;
-     const appearance=s.local==='custom'?['custom',s.localCustom]:s.local;
-     send(s,'hello',[VERSION,appearance,s.host?[s.level,s.seed,s.variant,quota(s.level,s.variant)]:null]);return;
+    if(kind==='connected'&&s.phase==='opening'&&!p.connected&&text===(s.host?'host':'guest')){
+     p.connected=true;p.lastReceived=now();
+     const choice=s.host?[s.level,s.seed,s.variant,quota(s.level,s.variant,s.count),s.count,seat]:null;
+     send(s,'hello',[VERSION,s.local,choice],true,p);return;
     }
-    if(kind==='data'&&s.connected){packet(s,text);return}
+    if(kind==='data'&&p.connected){packet(s,p,text);return}
     stop(s,INVALID);
    }catch(_){stop(s,INVALID)}
   }
-  function open(leader,id,ip,code,lan=host.TurnoLAN,level=1){
+  function open(leader,id,ip,code,lan=host.TurnoLAN,level=1,count=2){
    leave();
-   const localCustom=id==='custom'?host.ArcEconomy?.customHero:null;
-   if(id==='custom'&&!customOK(localCustom)){
-    cb.closed?.('Aspetto del personaggio non disponibile. Riapri Personaggi.');return false;
+   const local=localHero(hero(id)?id:'edo');
+   if(!validHero(local)){
+    cb.closed?.('Profilo del personaggio non disponibile. Riapri Personaggi.');return false;
    }
    if(leader&&!validLevel(level)){cb.closed?.('Scegli un livello disponibile.');return false}
    const online=lan!==host.TurnoLAN;
    if(!lan){cb.closed?.('La co-op locale richiede la versione Android con rete locale.');return false}
+   const multi=leader&&count>2;
+   if(!validCount(count)||multi&&(!lan.hostSquad||!lan.sendTo)){
+    cb.closed?.('Questa versione di rete non supporta la squadra selezionata.');return false;
+   }
    if(!leader&&(!(online?ip==='':privateIP(ip))||!codeOK(code))){
     cb.closed?.(online?'Inserisci il codice di 8 cifre della stanza.':
      'Inserisci l’indirizzo IP privato e il codice di 8 cifre della stanza.');return false;
    }
    recipient?.leave();
-   const s=session=recipient={lan,online,host:leader,local:hero(id)?id:'edo',seed:leader?chooseSeed():null,
-    variant:host.ArcCombat?.variant==='B'?'B':'A',recovery:null,result:null,
-    localCustom:localCustom?{...localCustom}:null,mateCustom:null,transportReady:false,
-    level:leader?level:0,round:1,phase:'opening',connected:false,localReady:false,peerReady:false,paused:false,
-    incoming:0,outgoing:0,lastReceived:0,lastSent:0,deadline:now()+(online?90000:leader?600000:16000),
-    retry:null,blocked:null,pending:[],receive,leave};
+   const s=session=recipient={lan,online,host:leader,local,seed:leader?chooseSeed():null,
+    variant:host.ArcCombat?.variant==='B'?'B':'A',result:null,count,multi,seat:leader?0:1,
+    localSaw:local.saw,roster:[local],peers:Array.from({length:count-1},(_,i)=>peer(i+1)),
+    codes:Array(online?count-1:1).fill(null),ip,
+    level:leader?level:0,round:1,phase:'opening',localReady:false,paused:false,
+    outgoing:0,deadline:now()+(online?90000:leader?600000:16000),receive,leave};
    try{
     s.timer=setInterval(()=>heartbeat(s),1000);
     cb.status?.('joining',{hosting:leader,online});
     if(session!==s)return false;
-    if((leader?lan.host():lan.join(ip,code))===false)return stop(s,FAILED);
+    if((multi?lan.hostSquad(count):leader?lan.host():lan.join(ip,code))===false)return stop(s,FAILED);
     return session===s;
    }catch(_){return stop(s,FAILED)}
   }
   return {
-   host:(id,transport,level)=>open(true,id,'','',transport,level),
+   host:(id,transport,level,count)=>open(true,id,'','',transport,level,count),
    join:(ip,code,id,transport)=>open(false,id,ip,code,transport),leave,next,
    get level(){return session?.level||0},
-   get active(){return !!session?.connected},
+   get active(){return !!session?.peers.every(p=>p.connected)},
    get isHost(){return !!session?.host},
    get playing(){return session?.phase==='live'},
-   get paused(){return !!(session?.paused||session?.recovery)},
+   get paused(){return !!session&&(session.paused||frozen(session))},
    sendInput(value){
     const s=session;
-    return !!(s?.phase==='live'&&!s.host&&!s.paused&&controls(value)&&send(s,'input',value,false));
+    return !!(s?.phase==='live'&&!s.host&&!s.paused&&!frozen(s)&&controls(value)&&send(s,'input',value,false));
    },
    sendFrame(value){
     const s=session;
-    return !!(s?.phase==='live'&&s.host&&!s.paused&&record(value)&&send(s,'frame',value,false));
+    return !!(s?.phase==='live'&&s.host&&!s.paused&&!frozen(s)&&record(value)&&send(s,'frame',value,false));
    },
    setPaused(on){
     const s=session;
-    if(s?.phase!=='live'||typeof on!=='boolean'||s.recovery)return false;
+    if(s?.phase!=='live'||typeof on!=='boolean'||frozen(s))return false;
     if(s.paused===on)return true;
     if(s.host)return pause(s,on);
     if(s.pauseDeadline!==Infinity)return true;
@@ -451,9 +547,9 @@
    },
    end(won,stats){
     const s=session;
-    return !!(s?.phase==='live'&&s.host&&finish(s,won,stats));
+    return !!(s?.phase==='live'&&s.host&&!frozen(s)&&finish(s,won,stats));
    }
   };
  }
- host.UTCoop={create,receive(kind,text){recipient?.receive(recipient,kind,text)}};
+ host.UTCoop={create,receive(kind,text,seat){recipient?.receive(recipient,kind,text,seat)}};
 })(typeof window==='undefined'?globalThis:window);

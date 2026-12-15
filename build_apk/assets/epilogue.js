@@ -37,7 +37,7 @@
     <button class="endingSkip" type="button">Salta</button>`;
   const format=n=>Math.max(0,Number(n)||0).toLocaleString('it-IT');
   const footer=root.querySelector('.endingFoot');
-  footer.textContent=coop?'Campagna in due completata':'Campagna completata';
+  footer.textContent=coop?'Campagna co-op completata':'Campagna completata';
   if(score>0||record>0){
    const stats=document.createElement('span');
    stats.textContent=(score>0?'Punteggio '+format(score)+'   ·   ':'')+'Record '+format(record);

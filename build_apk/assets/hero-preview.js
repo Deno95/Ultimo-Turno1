@@ -3,6 +3,7 @@
  'use strict';
  let current=null;
  const fullTurn=2*Math.PI;
+ const tier=()=>host.UTProfile?.skTier?.()||0;
  const wrap=angle=>((angle%fullTurn)+fullTurn)%fullTurn;
  function studio(T){
   const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.1,18);
@@ -46,6 +47,7 @@
    if(key===next)return;
    release();
    knight=!!look.sword;
+   pose.skTier=knight?tier():0;
    actor=host.ArcActors.create(look,false,1,{preview:true});
    key=next;
    pivot.add(actor.root);
@@ -54,14 +56,17 @@
    pivot.rotation.y=knight?-.19:-.37;
    actor.update(0,pose);
   }
-  function frame(dt,aspect,progress,flame=false,focus='full'){
-   pose.slashProgress=progress;
+  function frame(dt,aspect,progress,flame=false,focus='full',combo=false){
+   pose.skTier=knight?tier():0;
+   pose.slash=combo&&progress>=0?Math.min(3,Math.floor(progress)):3;
+   pose.slashProgress=combo&&progress>=0?progress-pose.slash:progress;
    pose.flaming=flame;
    actor.update(dt,pose);
-   const p=progress<0?0:Math.min(1,progress/.26,(1-progress)/.23);
+   // One pullback for the full chain avoids four rapid zooms on the turntable.
+   const p=progress<0?0:Math.min(1,progress/.26,((combo?4:1)-progress)/.23);
    const zoom=p*p*(3-2*p);
-   const span=Math.max(baseHeight*1.07,(knight?2.16:1.04)/aspect);
-   const full=Math.max(span,3.55,3.8/aspect);
+   const span=Math.max(baseHeight*1.07,(pose.skTier?3.68:knight?2.16:1.04)/aspect);
+   const full=Math.max(span,3.55,(pose.skTier?4.65:3.8)/aspect);
    let half=(span+(full-span)*zoom)/2;
    let centre=baseHeight*.5+(1.54-baseHeight*.5)*zoom;
    if(focus==='face'){
@@ -136,6 +141,7 @@
    name.textContent=title;
    hint.textContent='Trascina per ruotare';
    demo.hidden=!look.sword;
+   if(look.sword&&demo.lastChild)demo.lastChild.nodeValue=tier()?'Prova combo':'Prova fendente';
    turn.tabIndex=0;
    turn.setAttribute('role','slider');
    turn.setAttribute('aria-label','Ruota '+title);
@@ -173,13 +179,14 @@
   function draw(renderer,time){
    if(!live||r.w<1||r.h<1)return;
    const dt=previous?Math.min(.06,(time-previous)/1000):0;previous=time;
-   const duration=host.UTSword.duration;
+   const rank=selected==='skanderbeg'?tier():0;
+   const duration=host.UTSword.durationFor(rank);
    if(elapsed>=0){
     elapsed+=dt;
-    if(elapsed>=duration)finishDemo();
+    if(elapsed>=duration*(rank?4:1))finishDemo();
    }
    // The menu already limits low quality to 30 Hz. Keep rotation available there too.
-   live.frame(dt,r.w/r.h,elapsed<0?-1:elapsed/duration,elapsed>=0,focus);
+   live.frame(dt,r.w/r.h,elapsed<0?-1:elapsed/duration,elapsed>=0,focus,rank>0);
    const clear=renderer.autoClear,exposure=renderer.toneMappingExposure;
    const clipping=renderer.getScissorTest();
    renderer.getViewport(viewport);renderer.getScissor(clip);

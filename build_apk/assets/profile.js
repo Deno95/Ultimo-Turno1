@@ -22,6 +22,10 @@
   const heroIds = ['edo', 'salo', 'aaron', 'skanderbeg', 'custom'];
   const gearKeys = Object.freeze(['damage','rate','reload']);
   const gearLimit = 3;
+  const boostKeys = Object.freeze(['damage', 'speed', 'reload']);
+  const prices = Object.freeze({boost:1500000, sword:3000000, saw:50000000});
+  const boostLimit = 4;
+  let ledgerObserver;
   const strings = data => Array.isArray(data) ? [...new Set(data.filter(x => typeof x === 'string'))] : [];
   const saveError = 'Salvataggio non riuscito. Verifica lo spazio disponibile e riprova.';
   let warning = '', timeout, toast;
@@ -104,6 +108,35 @@
     if (level >= 7 || raw[HEROES]?.includes?.('aaron')) heroes.add('aaron');
     if (ledger.skanderbeg) heroes.add('skanderbeg');
     if (ledger.customHero) heroes.add('custom');
+    // The original UT2 payload has none of these optional fields. Keep
+    // zero-rank entries absent, even after spending the last SAW charge.
+    const saved = fields[LEDGER];
+    if (ledger.boosts !== undefined) {
+      if (!object(ledger.boosts)) throw Error('Potenziamenti non validi.');
+      for (const [id, ranks] of Object.entries(ledger.boosts)) {
+        if (!heroes.has(id) || id === 'skanderbeg' || !object(ranks))
+          throw Error('Personaggio non disponibile.');
+        for (const [key, rank] of Object.entries(ranks)) {
+          if (!boostKeys.includes(key) || !nonnegative(rank) || rank > boostLimit)
+            throw Error('Livello personaggio non valido.');
+          if (rank) {
+            saved.boosts ??= {};
+            saved.boosts[id] ??= {};
+            saved.boosts[id][key] = rank;
+          }
+        }
+      }
+    }
+    if (ledger.skTier !== undefined) {
+      if (!nonnegative(ledger.skTier) || ledger.skTier > 3 || (ledger.skTier && !ledger.skanderbeg))
+        throw Error('Livello di Skanderbeg non valido.');
+      if (ledger.skTier) saved.skTier = ledger.skTier;
+    }
+    if (ledger.saw !== undefined) {
+      if (!owned.includes('m249') || !['ready','armed'].includes(ledger.saw))
+        throw Error('Carica M249 SAW non valida.');
+      saved.saw = ledger.saw;
+    }
     fields[HEROES] = [...heroes];
     fields[HERO] = heroes.has(raw[HERO]) ? raw[HERO] : 'edo';
     for (const key of SETTINGS) {
@@ -232,7 +265,53 @@
       if (!host.UTCustom?.valid(value?.customHero) ||
           Object.keys(design).some(k => design[k] !== value.customHero[k])) return false;
     }
-    return commit({...current.fields, [key]:value});
+    const ok = commit({...current.fields, [key]:value});
+    if (ok && key === LEDGER && ledgerObserver) ledgerObserver(read(LEDGER));
+    return ok;
+  }
+
+  // Keep the existing combat inventory cache synchronized with menu purchases.
+  function onLedger(listener) { ledgerObserver = listener; }
+  const skTier = () => current.fields[LEDGER].skTier || 0;
+  const boosts = id => ({damage:0, speed:0, reload:0, ...current.fields[LEDGER].boosts?.[id]});
+  const sawArmed = () => current.fields[LEDGER].saw === 'armed';
+  const sawOwned = () => !!current.fields[LEDGER].saw;
+  function purchase(wallet, price) {
+    if (wallet.points < price) return {ok:false, msg:'Lek insufficienti.'};
+    wallet.points -= price;
+    return write(LEDGER, wallet) ? {ok:true} : {ok:false, msg:saveError};
+  }
+  function buyRank(id, key, displayed) {
+    const wallet = read(LEDGER), sword = id === 'skanderbeg';
+    const invalid = {ok:false, msg:'Potenziamento non disponibile.'};
+    if (!current.fields[HEROES].includes(id)) return invalid;
+    if (sword) {
+      if (key !== 'sword' || skTier() !== displayed || displayed >= 3) return invalid;
+      wallet.skTier = displayed + 1;
+    } else {
+      if (!boostKeys.includes(key) || boosts(id)[key] !== displayed || displayed >= boostLimit) return invalid;
+      wallet.boosts ??= {};
+      wallet.boosts[id] ??= {};
+      wallet.boosts[id][key] = displayed + 1;
+    }
+    return purchase(wallet, sword ? prices.sword : prices.boost);
+  }
+  function buySaw() {
+    const wallet = read(LEDGER);
+    if (!wallet.owned.includes('m249') || wallet.saw)
+      return {ok:false, msg:'Acquisto non disponibile.'};
+    wallet.saw = 'ready';
+    return purchase(wallet, prices.saw);
+  }
+  function armSaw(armed) {
+    if (!sawOwned() || typeof armed !== 'boolean') return false;
+    return write(LEDGER, {...read(LEDGER), saw:armed ? 'armed' : 'ready'});
+  }
+  function consumeSaw() {
+    if (!sawArmed()) return false;
+    const wallet = read(LEDGER);
+    delete wallet.saw;
+    return write(LEDGER, wallet);
   }
   function complete(level, score, pair = false) {
     if (!levelNumber(level)) return null;
@@ -266,7 +345,7 @@
     const test = group('Livello 13 · Durata');
     const options = element('div', '', 'profileActions');
     const variantBtns = ['A','B'].map(v => {
-      const btn = button(v === 'A' ? 'A · 80 / 96' : 'B · 48 / 58', () => {
+      const btn = button(v === 'A' ? 'A · 72 / 86' : 'B · 48 / 58', () => {
         if (write(VARIANT,v)) paint();
       });
       options.append(btn);
@@ -348,5 +427,6 @@
     if (warning) status.textContent = warning;
   }
 
-  host.UTProfile = Object.freeze({read,write,complete,controls,gearKeys,gearLimit});
+  host.UTProfile = Object.freeze({read,write,complete,controls,gearKeys,gearLimit,
+    onLedger, prices, boostLimit, boostKeys, skTier, boosts, buyRank, buySaw, sawOwned, sawArmed, armSaw, consumeSaw});
 })(window);

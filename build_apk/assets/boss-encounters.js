@@ -60,7 +60,7 @@
     }};
   }
 
-  function create(e,{world,player:host,partner,group,fx,emit,notify,capsuleEntry,speed,hit}){
+  function create(e,{world,player:host,partner,partners,group,fx,emit,notify,capsuleEntry,speed,hit}){
     let player=host;
     const recipe=e.recipe;
     let pattern=patterns[recipe.weaponType];
@@ -162,8 +162,8 @@
     const geoBlade=types.has('blade')?geo(new T.ConeGeometry(1,1,4)):null;
     const V=()=>new T.Vector3();
     const end=V(),normal=V(),to=V(),eye=V(),aim=V(),dashDir=V(),glowPoint=V();
-    const shapePlayer={a:V(),b:V(),r:.26};
-    const shapeMate=partner?{a:V(),b:V(),r:.26}:null;
+    const victims=[host,...(partners||(partner?[partner]:[]))];
+    const bodies=victims.map(()=>({a:V(),b:V(),r:.26}));
     const impact={at:V(),normal:V(),direction:V(),zone:'torso',capsuleT:.55,attackerId:e.id};
     const radius={blade:.105,spark:.075,fire:.18,pack:.145,gas:.142,case:.216,cash:.17,gold:.155};
     const baseSpeed={spark:15.5,fire:10.5,blade:12.3,pack:9.5,gas:9.5,case:9.7,cash:10.5,gold:10.5};
@@ -239,7 +239,7 @@
     // carry its transform to the guest with the rest of the encounter.
     const halo=second?mesh(stage,geo(new T.RingGeometry(.94,1,22,1,.46,PI-.92)),glow(0xff842a,.86)):null;
     if(halo){halo.visible=false;visuals.push(halo)}
-    const victims=partner?[host,partner]:[host];
+    
     let fieldCursor=0,waveTime=-1,waveHit=0;
     function zone(x,y,z,isGas){
       const h=world.support(x,z,y);
@@ -303,8 +303,7 @@
       if(type==='gas')zone(pos.x,world.support(pos.x,pos.z,pos.y),pos.z,true);
       if(type==='cash'||type==='case'||type==='gold')flutter(pos);
       fx?.explode?.(pos,direct?null:normal);emit('burst',{at:pos,slot:e.slot,notes:type==='cash'||type==='case'||type==='gold'});
-      splashAt(o,host,direct&&victim===host);
-      if(partner)splashAt(o,partner,direct&&victim===partner);
+      for(const player of victims)splashAt(o,player,direct&&victim===player);
     }
     function splashAt(o,victim,direct){
       if(victim.hp<=0)return;
@@ -343,9 +342,12 @@
       const obstacle=world.cameraCast(pos,end,o.r,normal)*step;
       // Once released, the shot keeps its trajectory and hits the first
       // living participant it meets, even if the boss changed focus.
-      const ownerHit=host.hp<=0?Infinity:capsuleEntry(pos,o.dir,shapePlayer,o.r);
-      const mateHit=partner?.hp>0?capsuleEntry(pos,o.dir,shapeMate,o.r):Infinity;
-      const contact=Math.min(ownerHit,mateHit);
+      let contact=Infinity,first=host;
+      for(let i=0;i<victims.length;i++){
+        if(victims[i].hp<=0)continue;
+        const d=capsuleEntry(pos,o.dir,bodies[i],o.r);
+        if(d<contact){first=victims[i];contact=d}
+      }
       const distance=Math.min(obstacle,contact);
       pos.addScaledVector(o.dir,distance);
       o.range-=distance;
@@ -358,7 +360,7 @@
         o.waiting=true;o.fuse=1.65;
         o.warning.position.set(pos.x,pos.y-.11,pos.z);o.warning.visible=true;
       }else if(o.range<=.001&&o.kind!=='gas'&&contact>obstacle)hide(o);
-      else detonate(o,contact<=obstacle,mateHit<ownerHit?partner:host);
+      else detonate(o,contact<=obstacle,first);
     }
 
     // Offset the two openings so the player can read both warnings. Alternate
@@ -439,11 +441,10 @@
         halo.scale.setScalar(.68+.045*Math.sin(clock*4.2));
       }
       if(clock>=voiceAt)speak();
-      shapePlayer.a.set(host.x,host.y+.26,host.z);
-      shapePlayer.b.set(host.x,host.y+1.45,host.z);
-      if(partner){
-        shapeMate.a.set(partner.x,partner.y+.26,partner.z);
-        shapeMate.b.set(partner.x,partner.y+1.45,partner.z);
+      for(let i=0;i<victims.length;i++){
+        const who=victims[i];
+        bodies[i].a.set(who.x,who.y+.26,who.z);
+        bodies[i].b.set(who.x,who.y+1.45,who.z);
       }
       for(const o of shots)if(o.active)stepShot(o,dt);
       stepNotes(dt);stepZones(dt);

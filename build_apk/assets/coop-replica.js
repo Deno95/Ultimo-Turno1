@@ -1,14 +1,15 @@
 /* Campaign co-op · The host owns the simulation. The guest only poses local models.
- * Positions are sent as integer centimetres, angles as milliradians. A complete
- * snapshot includes all bodies, including 13 joints for each fallen actor. */
+ * Positions are sent as integer centimetres, angles as milliradians. A standing fighter always travels
+ * in full. Stationary ragdolls are cached and refreshed on a staggered schedule. */
 (function(host){
   'use strict';
-  const T=host.THREE,VERSION=3,MAX_EVENTS=96,STRIDE=32;
-  const LOCAL_PLAYER=-999,TEAMMATE=-998;
+  const T=host.THREE,VERSION=4,MAX_EVENTS=96,STRIDE=32;
+  const PLAYER=-1000; // Player wounds encode PLAYER minus the authoritative seat.
   const PROP=1,PIN=2,EXTRA=4,ELITE=8,RUNNER=16,BOSS=32,FALL=64,RAG=128,BAAL=256;
   const SHOT=1,WOUND=2,SPEECH=3,HURT=4,LENS=5,RELOAD=6,HIT=7,KILL=8,BURST=9,CAST=10,SPLASH=11,PICKUP=12,CRUMBLE=13;
-  const SWING=14,CUT=15,WAVE=16,FROM_GUEST=1,FIRE=2,KILLED=4,SPLIT=8,MUTANT=16,SHOCK=32;
-  const lengths=[0,10,18,4,7,3,4,2,2,6,5,5,5,5,5,18,7];
+  const SWING=14,CUT=15,WAVE=16,FIRE=2,KILLED=4,SPLIT=8,MUTANT=16,SHOCK=32;
+  const lengths=[0,10,18,4,8,4,5,3,3,6,5,5,6,5,5,18,7];
+  const personal=k=>k===HURT||k===LENS||k===RELOAD||k===HIT||k===KILL||k===PICKUP;
   const supplies=['health','akAmmo','shotgun','ammo'];
   const gun=id=>Math.max(0,host.ArcCombat.order.indexOf(id));
   const zones=['torso','shoulders','head','neck','armL','armR','foreL','foreR','handL','handR',
@@ -20,7 +21,7 @@
   function channel(game){
     let c=sources.get(game);
     if(!c){
-      c={frame:0,event:0,log:[],slots:new WeakMap(),next:game.total+2};
+      c={frame:0,event:0,log:[],slots:new WeakMap(),next:game.total+2,cache:[]};
       sources.set(game,c);
     }
     return c;
@@ -29,23 +30,24 @@
   function capture(game,type,d={}){
     if(!game)return;
     const c=channel(game),p=d.at,u=d.direction,n=d.normal;
+    const owner=Number(d.partner||0);
     let a;
     if(type==='swordSwing'){
-      a=[0,SWING,+!!d.partner,d.slash,+!!d.flaming];
+      a=[0,SWING,owner,d.slash,+!!d.flaming];
     }else if(type==='swordWave'&&p){
       // Replay the sound once, even if a wall stops the wave before the next snapshot.
-      a=[0,WAVE,+!!d.partner,+!!d.flaming,q(p.x),q(p.y),q(p.z)];
+      a=[0,WAVE,owner,+!!d.flaming,q(p.x),q(p.y),q(p.z)];
     }else if(type==='swordHit'&&p&&u&&d.center&&d.planeNormal){
       const o=d.center,b=d.planeNormal;
-      const bits=(d.partner?FROM_GUEST:0)|(d.flaming?FIRE:0)|(d.killed?KILLED:0)|(d.split?SPLIT:0)|(d.elite?MUTANT:0)|(d.wave?SHOCK:0);
+      const bits=(owner<<6)|(d.flaming?FIRE:0)|(d.killed?KILLED:0)|(d.split?SPLIT:0)|(d.elite?MUTANT:0)|(d.wave?SHOCK:0);
       // A fatal cut removes the rig before the next snapshot. Retain the
       // appearance, orientation and local cut plane for the receiving phone.
       a=[0,CUT,d.targetId,d.lookIndex,bits,q(o.x),q(o.y),q(o.z),q(p.x),q(p.y),q(p.z),
          q(b.x,1000),q(b.y,1000),q(b.z,1000),q(u.x,1000),q(u.y,1000),q(u.z,1000),q(wrapped(d.yaw),1000)];
     }else if(type==='shot'&&p&&d.end){
-      a=[0,SHOT,+!!d.partner,q(p.x),q(p.y),q(p.z),q(d.end.x),q(d.end.y),q(d.end.z),gun(d.weapon)];
+      a=[0,SHOT,owner,q(p.x),q(p.y),q(p.z),q(d.end.x),q(d.end.y),q(d.end.z),gun(d.weapon)];
     }else if(type==='bodyImpact'&&p&&u&&n&&!d.corpse){
-      const id=d.victim==='player'?(d.partner?LOCAL_PLAYER:TEAMMATE):d.targetId;
+      const id=d.victim==='player'?PLAYER-owner:d.targetId;
       a=[0,WOUND,id,Math.max(0,zones.indexOf(d.zone)),q(d.damage,10),q(d.hp,10),
         q(p.x),q(p.y),q(p.z),q(u.x),q(u.y),q(u.z),q(n.x),q(n.y),q(n.z),d.burst?2:d.killed?1:0,gun(d.source),d.tier||1];
     }else if(type==='bossSpeech')a=[0,SPEECH,+(game.level===13&&d.bossId===host.UTRoster.finalRival.id),d.line||0];
@@ -61,6 +63,7 @@
     else if(type==='reload')a=[0,RELOAD,q(d.duration),gun(d.weapon)];
     else if(type==='hit'||type==='kill')a=[0,type==='hit'?HIT:KILL];
     if(!a)return;
+    if(personal(a[1]))a.push(owner);
     a[0]=++c.event;
     if(c.log.length>=MAX_EVENTS)c.log.shift();
     c.log.push({a,until:c.frame+3});
@@ -85,11 +88,25 @@
     if(r)for(let i=0;i<39;i++)a.push(q(r[i])-a[6+i%3]);
     return a;
   }
-  function snapshot(game,world){
+  function emitRow(c,e,actors,delta){
+    const row=encode(c,e),slot=row[0];
+    const prev=c.cache[slot];
+    // Try the same pose for three packets before referencing the cache.
+    // 20 staggered refresh buckets keep packet size stable, and a guest
+    // missing all three can simply omit that corpse until the next refresh.
+    if(row[3]&RAG){
+      if(prev&&prev.row.length===row.length&&prev.frame===c.frame-1&&row.every((v,i)=>v===prev.row[i])){
+        prev.frame=c.frame;
+        if(++prev.age>=3&&delta&&(slot+c.frame)%20!==0){actors.push(slot);return}
+      }else c.cache[slot]={row,frame:c.frame,age:0};
+    }else c.cache[slot]=null;
+    actors.push(row);
+  }
+  function snapshot(game,world,delta=false){
     const c=channel(game),actors=[],broken=[],shots=[],visuals=[],bolts=[];
     c.frame++;
     for(const list of [game._propsList,game._npcs,game._corpses]){
-      if(list)for(const e of list)if(!e.gibbed)actors.push(encode(c,e));
+      if(list)for(const e of list)if(!e.gibbed)emitRow(c,e,actors,delta);
     }
     for(const p of world._props||[])if(p.destroyed)broken.push(p.id);
     for(const e of game._npcs)if(e.isBoss&&e.hp>0){
@@ -112,9 +129,9 @@
     }
     while(c.log.length&&c.log[0].until<c.frame)c.log.shift();
     // Full snapshots restore a travelling wave even after a lost launch frame.
-    // 0 is the host, 1 the guest, independently of camera or current character pose.
+    // Low two bits identify the owner. The next bits select blade and swing cycle.
     let fronts;
-    if(game.waves)for(let slot=0;slot<2;slot++){
+    if(game.waves)for(let slot=0;slot<16;slot++){
       const w=game.waves[slot];
       if(w?.active)(fronts??=[]).push([slot,q(w.x),q(w.y),q(w.z),q(wrapped(w.yaw),1000),q(w.distance),+!!w.flaming]);
     }
@@ -124,10 +141,10 @@
   }
   const int=(v,lo,hi)=>Number.isSafeInteger(v)&&v>=lo&&v<=hi;
   const list=(a,n)=>Array.isArray(a)&&a.length<=n;
-  function valid(frame,last,maxProp,level,total,recipes,seen,projectiles,cues){
+  function valid(frame,last,maxProp,level,total,recipes,seen,projectiles,cues,count){
     if(!frame||frame.v!==VERSION||frame.l!==level||!int(frame.t,last+1,2147483647)||!int(frame.g,0,1)||!int(frame.x,0,1)||
        !list(frame.a,seen.length)||!list(frame.b,maxProp)||!list(frame.s,projectiles.length)||!list(frame.c,cues.length)||
-       !list(frame.o,16)||!list(frame.e,MAX_EVENTS))return false;
+       !list(frame.o,count*8)||!list(frame.e,MAX_EVENTS))return false;
     seen.fill(0);
     let prior=0;
     const elite=host.ArcCombat.hasElite(level);
@@ -166,7 +183,7 @@
       if(!int(s[8],0,100)||!int(s[9],0,0xffffff))return false;
     }
     for(const s of frame.o){
-      if(!Array.isArray(s)||s.length!==4||!int(s[0],0,15))return false;
+      if(!Array.isArray(s)||s.length!==4||!int(s[0],0,count*8-1))return false;
       for(let i=1;i<4;i++)if(!int(s[i],-12000,12000))return false;
     }
     prior=0;
@@ -177,32 +194,33 @@
         const max=a[1]===WOUND&&(i===4||i===5)?100000:a[1]===PICKUP&&i===4?17000:12000;
         if(!int(a[i],-12000,max))return false;
       }
-      if(a[1]===SWING&&(!int(a[2],0,1)||!int(a[3],0,3)||!int(a[4],0,1)))return false;
-      if(a[1]===WAVE&&(!int(a[2],0,1)||!int(a[3],0,1)||!int(a[4],-6400,6400)||!int(a[5],-6400,6400)||!int(a[6],-6400,6400)))return false;
+      if(personal(a[1])&&!int(a[a.length-1],1,count-1))return false;
+      if(a[1]===SWING&&(!int(a[2],0,count-1)||!int(a[3],0,3)||!int(a[4],0,1)))return false;
+      if(a[1]===WAVE&&(!int(a[2],0,count-1)||!int(a[3],0,1)||!int(a[4],-6400,6400)||!int(a[5],-6400,6400)||!int(a[6],-6400,6400)))return false;
       if(a[1]===CUT){
         if(!int(a[2],0,total+recipes.length-1)&&!int(a[2],9000,9003))return false;
-        if(!int(a[3],0,7)||!int(a[4],0,63)||((a[4]&SPLIT)&&!(a[4]&KILLED))||!int(a[17],-3142,3142))return false;
+        if(!int(a[3],0,7)||!int(a[4],0,64*count-1)||((a[4]&SPLIT)&&!(a[4]&KILLED))||!int(a[17],-3142,3142))return false;
         for(let i=5;i<=10;i++)if(Math.abs(a[i])>6400)return false;
         for(let i=11;i<=14;i+=3)if(Math.abs(Math.hypot(a[i],a[i+1],a[i+2])-1000)>2)return false;
       }
       if(a[1]===WOUND){
-        if(a[2]!==LOCAL_PLAYER&&a[2]!==TEAMMATE&&!int(a[2],0,total+recipes.length-1)&&!int(a[2],9000,9003))return false;
+        if(!int(a[2],PLAYER-count+1,PLAYER)&&!int(a[2],0,total+recipes.length-1)&&!int(a[2],9000,9003))return false;
         for(let i=9;i<=14;i++)if(Math.abs(a[i])>100)return false;
       }
-      if(a[1]===HURT&&(!int(a[2],0,2000)||!int(a[3],0,2000)))return false;
+      if(a[1]===HURT&&(!int(a[2],0,2500)||!int(a[3],0,2500)))return false;
       if(a[1]===SPEECH){
         const recipe=recipes[a[2]];
         if(!recipe||(recipe.worldVoice?a[3]!==0:!int(a[3],1,recipe.catchphrases.length)))return false;
       }
-      if(a[1]===SHOT&&(!int(a[2],0,1)||!int(a[9],0,lastGun)||host.ArcCombat.order[a[9]]==='sword')||
+      if(a[1]===SHOT&&(!int(a[2],0,count-1)||!int(a[9],0,lastGun)||host.ArcCombat.order[a[9]]==='sword')||
          a[1]===WOUND&&(!int(a[3],0,zones.length-1)||!int(a[15],0,2)||a[4]<0||a[5]<0||!int(a[16],0,lastGun)||!int(a[17],1,3))||
          a[1]===RELOAD&&(!int(a[2],1,500)||!int(a[3],0,lastGun)||host.ArcCombat.order[a[3]]==='sword')||a[1]===LENS&&!int(a[2],0,100)||
-         a[1]===BURST&&!int(a[5],0,recipes.length)||a[1]===PICKUP&&(!int(a[2],0,supplies.length-1)||!int(a[3],0,2000)||a[4]<0))return false;
+         a[1]===BURST&&!int(a[5],0,recipes.length)||a[1]===PICKUP&&(!int(a[2],0,supplies.length-1)||!int(a[3],0,2500)||a[4]<0))return false;
       prior=a[0];
     }
     return true;
   }
-  function create({scene,world,player,level=1,variant=host.ArcCombat.variant,mateSword=false,effect=()=>{},playZombieVoice,releaseZombieVoice}){
+  function create({scene,world,player,level=1,variant=host.ArcCombat.variant,mateSword=false,seat=1,swords=[mateSword,player.sword],effect=()=>{},playZombieVoice,releaseZombieVoice}){
     const looks=host.ARCADE_BODIES.zombies,recipes=[host.UTRoster.levelBosses[level-1]];
     if(level===13)recipes.push(host.UTRoster.finalRival);
     const group=new T.Group();
@@ -210,11 +228,11 @@
     scene.add(group);world.bindReplica(true);
     const fx=host.ArcFX.createWorldFX(scene,world),loot=host.ArcCombat.createPickupReplica(world,group,level);
     const hazards=host.UTHazards?.create({world,scene,emit:effect,replica:true});
-    const cuts=player.sword||mateSword?host.UTSwordFX?.create(scene,world,fx):null;
-    const waveFx=player.sword||mateSword?host.UTWaveFX?.create(scene,world,fx):null;
-    const fronts=waveFx?Array.from({length:2},()=>({seen:0,start:new T.Vector3(),goal:new T.Vector3(),
+    const cuts=swords.some(Boolean)?host.UTSwordFX?.create(scene,world,fx):null;
+    const waveFx=swords.some(Boolean)?host.UTWaveFX?.create(scene,world,fx):null;
+    const fronts=waveFx?Array.from({length:16},()=>({seen:0,start:new T.Vector3(),goal:new T.Vector3(),
       t:0,distance:0,previous:0,yaw:0,flaming:false})):null;
-    const total=host.ArcCombat.coopQuota(level,variant),incoming=new Uint8Array(total+10);
+    const total=host.ArcCombat.coopQuota(level,variant,swords.length),incoming=new Uint8Array(total+10);
     const bars=host.UTEncounters.eliteBars(group,Math.floor(total/10));
     let eliteAnnounced=false;
     // Reserve the same bounded number of regular actors as the host and one sleeper per look.
@@ -237,7 +255,7 @@
     if(world.exit){marker.position.copy(world.exit);marker.position.y+=.055}
     const projectiles=[],cues=[];
     const boltGeo=new T.IcosahedronGeometry(.095,1),boltMat=new T.MeshBasicMaterial({color:0x7cead4});
-    const bolts=Array.from({length:16},()=>{
+    const bolts=Array.from({length:swords.length*8},()=>{
       const root=new T.Mesh(boltGeo,boltMat);root.visible=false;group.add(root);
       return {root,goal:new T.Vector3(),seen:0};
     });
@@ -358,7 +376,7 @@
       if(e.hp>0){positions.push(e.p);live.push(e)}
     }
     function wound(e,zone,damage,hp,lethal,id=0,source='pistol',tier=1){
-      const person=id===LOCAL_PLAYER||id===TEAMMATE;
+      const person=id<=PLAYER,owner=person?PLAYER-id:null;
       const data={at,direction:dir,normal,zone,bone:zone==='torso'?'spine':zone,damage,hp,
        actor:e?.model,victim:person?'player':'zombie',targetId:person?'player':e?.id??id,
        source:person?'touch':source,killed:!!lethal,lethal:!!lethal,tier};
@@ -373,7 +391,8 @@
           if(source==='sword')fx.gore(at,dir,4.5,floor);
         }
       }
-      effect(id===TEAMMATE?'mateImpact':'bodyImpact',data);
+      if(person)data.seat=owner;
+      effect(person&&owner!==seat?'mateImpact':'bodyImpact',data);
     }
     function cut(a,split){
       const flags=a[4],fire=!!(flags&FIRE);
@@ -399,14 +418,15 @@
       if(e===transient)release(e);
     }
     function replay(a){
+      if(personal(a[1])&&a[a.length-1]!==seat)return;
       switch(a[1]){
         case WAVE:
-          effect('swordWave',{partner:!a[2],flaming:!!a[3],at:at.set(a[4]/100,a[5]/100,a[6]/100)});
+          effect('swordWave',{partner:a[2]!==seat,seat:a[2],flaming:!!a[3],at:at.set(a[4]/100,a[5]/100,a[6]/100)});
           break;
-        case SWING:effect('swordSwing',{partner:!a[2],slash:a[3],flaming:!!a[4]});break;
+        case SWING:effect('swordSwing',{partner:a[2]!==seat,seat:a[2],slash:a[3],flaming:!!a[4]});break;
         case CUT:{
           if(!(a[4]&SPLIT))cut(a,false);
-          effect('swordHit',{partner:!(a[4]&FROM_GUEST),targetId:a[2],wave:!!(a[4]&SHOCK),flaming:!!(a[4]&FIRE),killed:!!(a[4]&KILLED)});
+          effect('swordHit',{partner:(a[4]>>6)!==seat,seat:a[4]>>6,targetId:a[2],wave:!!(a[4]&SHOCK),flaming:!!(a[4]&FIRE),killed:!!(a[4]&KILLED)});
           break;
         }
         case SHOT:{
@@ -414,7 +434,7 @@
           dir.subVectors(end,at);if(dir.lengthSq()<1e-6)return;dir.normalize();
           const weapon=host.ArcCombat.order[a[9]];
           fx.shot(weapon,at,dir);if(weapon!=='launcher')fx.trace(at,end,weapon);
-          effect(a[2]?'shot':'mateShot',{at,end,direction:dir,weapon});break;
+          effect(a[2]===seat?'shot':'mateShot',{at,end,direction:dir,weapon,seat:a[2]});break;
         }
         case WOUND:{
           at.set(a[6]/100,a[7]/100,a[8]/100);
@@ -444,10 +464,10 @@
     }
     function validFronts(rows){
       if(rows===undefined)return true;
-      if(!fronts||!list(rows,2))return false;
+      if(!fronts||!list(rows,16))return false;
       let prior=-1;
       for(const row of rows){
-        if(!Array.isArray(row)||row.length!==7||!int(row[0],prior+1,1)||!(row[0]?player.sword:mateSword)||
+        if(!Array.isArray(row)||row.length!==7||!int(row[0],prior+1,15)||!swords[row[0]&3]||
            !int(row[4],-3142,3142)||!int(row[5],0,host.UTSword.waveRange*100)||!int(row[6],0,1))return false;
         for(let i=1;i<=3;i++)if(!int(row[i],-6400,6400))return false;
         prior=row[0];
@@ -477,8 +497,25 @@
         waveFx.show(i,at.x,at.y,at.z,f.yaw,f.previous+(f.distance-f.previous)*f.t,f.flaming);
       }
     }
+    const cached=new Array(incoming.length),refs=new Uint8Array(incoming.length);
     function apply(frame){
-      if(disposed||!prepareStage()||!valid(frame,last,seenProps.length-1,level,total,recipes,incoming,projectiles,cues)||
+      if(disposed||!frame||!list(frame.a,cached.length))return false;
+      // Only resolve numeric references to a previously validated ragdoll.
+      // An omitted pose must not prevent a new arrival from joining a match.
+      refs.fill(0);
+      const rows=[];
+      for(let row of frame.a){
+        const reference=Number.isInteger(row),id=reference?row:row?.[0];
+        if(!int(id,0,refs.length-1)||refs[id])return false;
+        refs[id]=1;
+        if(reference){
+          row=cached[id];
+          if(!row)continue;
+        }
+        rows.push(row);
+      }
+      frame={...frame,a:rows};
+      if(!prepareStage()||!valid(frame,last,seenProps.length-1,level,total,recipes,incoming,projectiles,cues,swords.length)||
           !world.validScene(frame.w)||!validFronts(frame.f)||hazards&&!hazards.valid(frame.z))return false;
       wanted.fill(0);
       for(const row of frame.a){
@@ -486,11 +523,11 @@
         if((e.seen||e.isBoss)&&e.lookIndex!==row[1])return false;
         if(!e.isBoss&&++wanted[row[1]]>perLook)return false;
       }
-      // Both players can use Skanderbeg. Only the host can report impacts.
+      // Check the actual owner even when several knights attack together.
       for(const a of frame.e){
         if(a[1]!==CUT&&a[1]!==SWING&&a[1]!==WAVE)continue;
-        const guest=a[1]===CUT?a[4]&FROM_GUEST:a[2];
-        if(!(guest?player.sword:mateSword))return false;
+        const owner=a[1]===CUT?a[4]>>6:a[2];
+        if(!swords[owner])return false;
       }
       if(!loot.apply(frame.p))return false;
       hazards?.apply(frame.z);
@@ -499,7 +536,7 @@
       if(cuts)for(const a of frame.e)if(a[0]>event&&a[1]===CUT&&(a[4]&SPLIT))cut(a,true);
       const previous=last;last=frame.t;positions.length=live.length=0;
       if(fronts)syncFronts(frame.f,previous);
-      for(const e of slots)if(e.seen&&!incoming[e.key])release(e);
+      for(const e of slots)if(e.seen&&!incoming[e.key]){cached[e.key]=null;release(e)}
       marker.visible=!!(frame.x&&world.exit);
       if(frame.g&&!world.sectorGate.open)world.openSectorGate();
       for(const id of frame.b){
@@ -509,7 +546,12 @@
         if(b)fx.propDebris(b.center,b.materialType,b.count,b.origin,b);
       }
       world.applyScene(frame.w,fx);
-      for(const row of frame.a)readActor(row,last);
+      for(const row of frame.a){
+        const id=row[0],e=slots[id];
+        if(cached[id]===row&&e.rag&&e.seen===previous){e.seen=last;e.lost=0;continue}
+        readActor(row,last);
+        cached[id]=e.rag?row:null;
+      }
       for(const o of cues)if(o)o.visible=false;
       for(const a of frame.c){
         const o=cues[a[0]];o.visible=true;

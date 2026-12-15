@@ -26,10 +26,10 @@ import java.util.concurrent.TimeUnit;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-/** One authenticated pair per activity. No discovery, DNS, saved codes or remote server. */
+/** One authenticated room per activity. No discovery, DNS, saved codes or remote server. */
 final class LanTransport {
     static final int MAX_BYTES = 128 * 1024;
-    private static final int PORT = 38471, SLOTS = 16, HELLO_MS = 5000, IDLE_MS = 100000;
+    private static final int PORT = 38471, SLOTS = 16, MAX_GUESTS = 3, HELLO_MS = 5000, IDLE_MS = 100000;
     private static final byte[] VERSION = "UT/1.5.0/2".getBytes(StandardCharsets.US_ASCII);
     private static final String LOST = "Connessione interrotta. Controlla il Wi-Fi e ricrea la stanza.";
     private static final String ACCESS = "Verifica il codice, la rete e la versione del gioco.";
@@ -40,18 +40,28 @@ final class LanTransport {
     private final int port;
     private final ArrayDeque<Event> events = new ArrayDeque<>();
     private Session current;
-    // A restart replaces any pending attempt. At most one reader and one writer survive a switch.
+    // A restart replaces any pending attempt. Each guest has its own receiver,
+    // sender and FIFO so a slow socket can never hold up the other two.
     private static ThreadPoolExecutor worker(String role) {
         return new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
             r -> { Thread t = new Thread(r, "Turno-" + role); t.setDaemon(true); return t; },
             new ThreadPoolExecutor.DiscardOldestPolicy());
     }
-    private final ThreadPoolExecutor reader = worker("LAN");
-    private final ThreadPoolExecutor writer = worker("TX");
+    private final ThreadPoolExecutor opener = worker("LAN");
+    private final ThreadPoolExecutor[] readers = workers("RX");
+    private final ThreadPoolExecutor[] writers = workers("TX");
+    private static ThreadPoolExecutor[] workers(String role) {
+        ThreadPoolExecutor[] result = new ThreadPoolExecutor[MAX_GUESTS];
+        for (int i = 0; i < result.length; ++i) result[i] = worker(role + (i + 1));
+        return result;
+    }
 
     static final class Event {
         final String kind, text;
-        Event(String kind, String text) { this.kind = kind; this.text = text; }
+        final int seat;
+        Event(String kind, String text, int seat) {
+            this.kind = kind; this.text = text; this.seat = seat;
+        }
     }
 
     /** Test seam for local sockets. Only the default selector is used on Android. */
@@ -117,20 +127,34 @@ final class LanTransport {
     LanTransport(Runnable signal, AddressChooser chooser, int port) {
         this.signal = signal; this.chooser = chooser; this.port = port;
     }
-    synchronized Event poll() { return events.pollFirst(); }
+    synchronized Event poll() {
+        Event e = events.pollFirst();
+        if (e != null && current != null) --current.queued[e.seat - 1];
+        return e;
+    }
     synchronized boolean hasEvents() { return !events.isEmpty(); }
     synchronized boolean start(boolean hosting, String ip, String code) {
+        return open(hosting, ip, code, 1);
+    }
+    synchronized boolean hostSquad(int players) {
+        if (players < 2 || players > MAX_GUESTS + 1) return false;
+        return open(true, null, null, players - 1);
+    }
+    private boolean open(boolean hosting, String ip, String code, int guests) {
         close();
-        if (reader.isShutdown()) return false;
-        current = new Session(hosting, ip, code);
-        reader.execute(current);
+        if (opener.isShutdown()) return false;
+        current = new Session(hosting, ip, code, guests);
+        opener.execute(current);
         return true;
     }
-    synchronized boolean send(String text) {
-        if (current == null || !current.connected || text == null || text.isEmpty() || text.length() > MAX_BYTES)
-            return false;
+    boolean send(String text) { return sendTo(1, text); }
+    synchronized boolean sendTo(int seat, String text) {
+        if (current == null || seat < 1 || seat > current.peers.length ||
+                text == null || text.isEmpty() || text.length() > MAX_BYTES) return false;
+        Session.Peer peer = current.peers[seat - 1];
+        if (peer == null || peer.outgoing.remainingCapacity() == 0) return false;
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        return bytes.length <= MAX_BYTES && current.outgoing.offer(bytes);
+        return bytes.length <= MAX_BYTES && peer.outgoing.offer(bytes);
     }
     synchronized void close() {
         Session previous = current;
@@ -139,7 +163,11 @@ final class LanTransport {
         if (previous != null) previous.cancel();
     }
     synchronized void dispose() {
-        close(); reader.shutdownNow(); writer.shutdownNow();
+        close();
+        opener.shutdownNow();
+        for (int i = 0; i < MAX_GUESTS; ++i) {
+            readers[i].shutdownNow(); writers[i].shutdownNow();
+        }
     }
     private static void release(Closeable c) {
         if (c != null) try { c.close(); } catch (IOException ignored) {}
@@ -155,32 +183,35 @@ final class LanTransport {
     private final class Session implements Runnable {
         final boolean hosting;
         final String ip, code;
-        final ArrayBlockingQueue<byte[]> outgoing = new ArrayBlockingQueue<>(SLOTS);
-        volatile boolean cancelled, connected;
-        volatile Socket peer;
+        final Peer[] peers;
+        final int[] queued;
+        volatile boolean cancelled;
+        volatile Socket pending;
         volatile ServerSocket listener;
-        Session(boolean hosting, String ip, String code) {
+        Session(boolean hosting, String ip, String code, int guests) {
             this.hosting = hosting; this.ip = ip; this.code = code;
+            peers = new Peer[guests]; queued = new int[guests];
         }
         void cancel() {
-            cancelled = true; connected = false;
-            release(listener); release(peer);
-            outgoing.clear(); outgoing.offer(new byte[0]);
+            cancelled = true;
+            release(listener); release(pending);
+            for (Peer peer : peers) if (peer != null) peer.close();
         }
-        boolean offer(String kind, String text) {
+        boolean offer(String kind, String text, int seat) {
             synchronized (LanTransport.this) {
-                if (this != current || cancelled || events.size() >= SLOTS) return false;
-                events.addLast(new Event(kind, text));
+                if (this != current || cancelled || queued[seat - 1] >= SLOTS) return false;
+                ++queued[seat - 1];
+                events.addLast(new Event(kind, text, seat));
             }
             signal.run();
             return true;
         }
-        void finish(String reason) {
+        void finish(String reason, int seat) {
             synchronized (LanTransport.this) {
                 if (this != current) return;
                 current = null;
                 cancel();
-                events.addLast(new Event("closed", reason));
+                events.addLast(new Event("closed", reason, seat));
             }
             signal.run();
         }
@@ -220,28 +251,51 @@ final class LanTransport {
             listener = new ServerSocket();
             if (cancelled) return;
             listener.setReuseAddress(true);
-            listener.bind(new InetSocketAddress(local.ip, port), 1);
+            listener.bind(new InetSocketAddress(local.ip, port), peers.length);
             final long end = System.nanoTime() + TimeUnit.MINUTES.toNanos(10);
-            if (!offer("waiting", "{\"ip\":\"" + local.ip.getHostAddress() + "\",\"code\":\"" + secret + "\"}")) return;
-            int tries = 0;
-            while (!cancelled) {
+            if (!offer("waiting", "{\"ip\":\"" + local.ip.getHostAddress() + "\",\"code\":\"" + secret + "\"}", 1)) return;
+            int tries = 0, accepted = 0;
+            while (!cancelled && accepted < peers.length) {
                 long left = TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime());
                 if (left <= 0) throw new SocketTimeoutException();
                 listener.setSoTimeout((int)left);
                 Socket guest = listener.accept();
-                peer = guest;
+                pending = guest;
                 if (cancelled) return;
+                boolean valid = false;
                 try {
-                    if (local.accepts(guest.getInetAddress()) && handshake(guest, secret)) return;
+                    valid = local.accepts(guest.getInetAddress()) && handshake(guest, secret);
                 } catch (IOException invalid) {
                     if (cancelled) return;
                 }
-                release(guest);
-                if (++tries >= 5) { finish("Troppi tentativi. Crea una nuova stanza."); return; }
+                if (valid) {
+                    if (!attach(++accepted)) return;
+                } else {
+                    release(guest);
+                    if (++tries >= 5) { finish("Troppi tentativi. Crea una nuova stanza.", accepted + 1); return; }
+                }
             }
+        }
+        // Only a successful handshake takes a seat. The slot is assigned by the
+        // host, never by a packet supplied by a guest.
+        boolean attach(int seat) {
+            Peer peer;
+            synchronized (LanTransport.this) {
+                if (this != current || cancelled) return false;
+                peer = peers[seat - 1] = new Peer(seat, pending);
+                pending = null;
+            }
+            if (!offer("connected", hosting ? "host" : "guest", seat)) return false;
+            synchronized (LanTransport.this) {
+                if (this != current || cancelled) return false;
+                writers[seat - 1].execute(peer::write);
+                readers[seat - 1].execute(peer::read);
+            }
+            return true;
         }
         @Override public void run() {
             String reason = LOST;
+            boolean ready = false;
             try {
                 if (cancelled) return;
                 if (!hosting && (code == null || !code.matches("[0-9]{8}"))) { reason = ACCESS; return; }
@@ -250,46 +304,67 @@ final class LanTransport {
                 if (local == null || (!hosting && !local.accepts(remote))) { reason = NO_LAN; return; }
                 if (hosting) {
                     listen(local);
-                    release(listener);
+                    ready = !cancelled && peers[peers.length - 1] != null;
                 } else {
-                    peer = new Socket();
+                    pending = new Socket();
                     if (cancelled) return;
-                    peer.bind(new InetSocketAddress(local.ip, 0));
-                    peer.connect(new InetSocketAddress(remote, port), HELLO_MS);
+                    pending.bind(new InetSocketAddress(local.ip, 0));
+                    pending.connect(new InetSocketAddress(remote, port), HELLO_MS);
                     reason = ACCESS;
-                    if (!handshake(peer, code)) return;
-                }
-                if (cancelled) return;
-                reason = LOST;
-                connected = true;
-                if (!offer("connected", hosting ? "host" : "guest")) return;
-                writer.execute(this::write);
-                DataInputStream input = new DataInputStream(peer.getInputStream());
-                while (!cancelled) {
-                    String text = readFrame(input);
-                    if (!offer("data", text)) { reason = "Connessione sovraccarica. Ricrea la stanza."; return; }
+                    if (!handshake(pending, code)) return;
+                    ready = attach(1);
                 }
             } catch (SocketTimeoutException timeout) {
                 reason = "Tempo scaduto. Controlla il Wi-Fi e ricrea la stanza.";
             } catch (IOException | GeneralSecurityException | RuntimeException error) {
                 // Transport details, endpoint addresses and codes stay out of error messages.
             } finally {
-                release(listener); release(peer);
-                finish(reason);
+                release(listener); release(pending);
+                if (!ready) finish(reason, 1);
             }
         }
-        private void write() {
-            try {
-                DataOutputStream out = new DataOutputStream(peer.getOutputStream());
-                while (!cancelled) {
-                    byte[] data = outgoing.take();
-                    if (cancelled || data.length == 0) break;
-                    out.writeInt(data.length); out.write(data); out.flush();
+
+        final class Peer {
+            final int seat;
+            final Socket socket;
+            // Host snapshots are replaceable; signal backpressure before stale
+            // states can pile up. The link retries reliable transitions in order.
+            final ArrayBlockingQueue<byte[]> outgoing = new ArrayBlockingQueue<>(hosting ? 3 : SLOTS);
+            Peer(int seat, Socket socket) { this.seat = seat; this.socket = socket; }
+            void close() {
+                release(socket);
+                outgoing.clear(); outgoing.offer(new byte[0]);
+            }
+            void read() {
+                String reason = LOST;
+                try {
+                    DataInputStream input = new DataInputStream(socket.getInputStream());
+                    while (!cancelled) {
+                        if (!offer("data", readFrame(input), seat)) {
+                            reason = "Connessione sovraccarica. Ricrea la stanza.";
+                            return;
+                        }
+                    }
+                } catch (SocketTimeoutException timeout) {
+                    reason = "Tempo scaduto. Controlla il Wi-Fi e ricrea la stanza.";
+                } catch (IOException | RuntimeException ignored) {
+                } finally {
+                    finish(reason, seat);
                 }
-            } catch (IOException error) {
-                release(peer);
-            } catch (InterruptedException stopped) {
-                Thread.currentThread().interrupt(); release(peer);
+            }
+            void write() {
+                try {
+                    DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+                    while (!cancelled) {
+                        byte[] data = outgoing.take();
+                        if (cancelled || data.length == 0) break;
+                        out.writeInt(data.length); out.write(data); out.flush();
+                    }
+                } catch (IOException error) {
+                    release(socket);
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt(); release(socket);
+                }
             }
         }
     }

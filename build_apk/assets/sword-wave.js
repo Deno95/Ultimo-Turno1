@@ -107,18 +107,22 @@
   }`;
  function create(scene,world,fx){
   const {waveRange,waveRadius}=host.UTSword,geo=profile(host.UTQuality?.low);
-  const waves=Array.from({length:2},(_,i)=>{
+  // Slot layout is shared with the host and the replica. Rent additional
+  // meshes only when a second hand, another player or a fast combo needs one.
+  const waves=[];
+  function makeWave(i){
    const m=new T.ShaderMaterial({vertexShader,fragmentShader,transparent:true,
     depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide,forceSinglePass:true,
     uniforms:{travel:{value:0},heat:{value:0},fade:{value:0},radius:{value:waveRadius}}});
    const mesh=new T.Mesh(geo,m);
    mesh.name='Onda di Skanderbeg '+i;mesh.visible=false;mesh.renderOrder=5;
+   if(i&4)mesh.scale.x=-1;
    scene.add(mesh);return mesh;
-  });
+  }
   let disposed=false;
   function show(slot,x,y,z,yaw,distance,flaming){
-   const mesh=slot===0||slot===1?waves[slot]:null;
-   if(disposed||!mesh)return;
+   if(disposed||!Number.isInteger(slot)||slot<0||slot>=16)return;
+   const mesh=waves[slot]??=makeWave(slot);
    if(!(distance>=0&&distance<waveRange&&Number.isFinite(x+y+z+yaw))){mesh.visible=false;return}
    const {travel,heat,fade}=mesh.material.uniforms;
    mesh.position.set(x,y,z);mesh.rotation.y=yaw;
@@ -127,14 +131,64 @@
    fade.value=Math.min(1,.5+distance,(waveRange-distance)/1.5);
    mesh.visible=true;
   }
-  function hide(slot){if(slot===0||slot===1)waves[slot].visible=false}
+  function hide(slot){if(waves[slot])waves[slot].visible=false}
+  // A distant strike has no physical blade beside its victim. Project an
+  // afterimage of the *equipped* weapon through the same cutting plane.
+  // Borrow its geometry, never its rig, skin, lights or disposable materials.
+  let echoRig=null,echoMaterial=null;
+  const up=new T.Vector3(0,1,0);
+  function echo(hero,c){
+   if(disposed)return;
+   if(!echoRig){
+    const sword=hero.root.getObjectByName('Spada');
+    if(!sword)return;
+    echoRig=new T.Group();echoRig.name='Eco del fendente';
+    echoMaterial=new T.MeshBasicMaterial({transparent:true,side:T.DoubleSide,
+      vertexColors:true,depthWrite:false,blending:T.AdditiveBlending});
+    for(const piece of sword.children)if(piece.name==='Lama'||piece.name==='Elsa'){
+     const m=new T.Mesh(piece.geometry,echoMaterial);m.renderOrder=6;echoRig.add(m);
+    }
+    scene.add(echoRig);
+   }
+   const t=c.elapsed-.75;
+   echoRig.visible=t<.44;
+   if(!echoRig.visible)return;
+   echoMaterial.color.setHex(c.flame?0xff963a:0xbddfff);
+   echoMaterial.opacity=Math.min(1,c.elapsed*3,(.44-t)*4);
+   echoRig.quaternion.setFromUnitVectors(up,c.sliceAxis);
+   echoRig.position.copy(c.end).addScaledVector(c.sliceAxis,-.83).addScaledVector(c.sweep,t*(t<0?1.05:2.1));
+  }
+  function hideEcho(){if(echoRig)echoRig.visible=false}
   function dispose(){
    if(disposed)return;
    disposed=true;
-   for(const mesh of waves){mesh.removeFromParent();mesh.material.dispose()}
+   echoRig?.removeFromParent();echoMaterial?.dispose();
+   for(const mesh of waves)if(mesh){mesh.removeFromParent();mesh.material.dispose()}
    geo.dispose();
   }
-  return {show,hide,dispose};
+  return {show,hide,echo,hideEcho,dispose};
  }
- host.UTWaveFX={create};
+ const goal=new T.Vector3(),focus=new T.Vector3(),anchor=new T.Vector3();
+ function followCut({c,camera,world,hero,shoulderPos,shoulderRot,cineSide,gameplayCam}){
+  // The hero must remain visible for the cut. Slide around the victim on
+  // the unobstructed side chosen by the level camera, then open out as
+  // the two pieces separate. Never feed an orbit position back into aim.
+  const ease=T.MathUtils.smoothstep;
+  const weight=ease(c.elapsed,0,.20)*(1-c.back),swing=ease(c.flight,0,1);
+  const fall=ease(c.elapsed,.75,1.20);
+  focus.copy(c.end).addScaledVector(c.sweep,-.21*(1-swing));
+  focus.y-=.14*fall;
+  anchor.copy(c.end).addScaledVector(c.direction,-.08);
+  goal.copy(anchor).addScaledVector(cineSide,1.40-.30*swing+.31*fall)
+    .addScaledVector(c.direction,-.82+.37*swing-.25*fall);
+  goal.y+=.21+.11*(1-swing);
+  const clear=world.cameraCast(anchor,goal,.075);
+  camera.position.lerpVectors(anchor,goal,Math.max(.02,clear-.01));camera.lookAt(focus);
+  camera.position.lerp(shoulderPos,1-weight);
+  camera.quaternion.slerp(shoulderRot,1-weight);
+  camera.updateMatrixWorld();hero.root.visible=true;
+  if(c.wave)c.echo?.(hero,c);
+  gameplayCam.x=camera.position.x;gameplayCam.y=camera.position.y;gameplayCam.z=camera.position.z;
+ }
+ host.UTWaveFX={create,followCut};
 })(typeof window==='undefined'?globalThis:window);

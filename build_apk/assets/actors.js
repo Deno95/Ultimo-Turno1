@@ -1117,7 +1117,7 @@
    shapeHand('R',id?gripHand:restHand);shapeHand('L',id?gripHand:restHand);
    contactsFresh=false;
   }
-  const regalia=knight?window.UTSkanderbeg.create({T,model,bones,geo,mat,arms,solve}):null;
+  const regalia=knight?window.UTSkanderbeg.create({T,model,bones,geo,mat,arms,solve,skTier:pick('skTier',0,3,0)}):null;
   const feet={};
   for(const side of ['L','R'])feet[side]={position:v(),start:v(),goal:v(),pitch:0,wing:0,swinging:false,fromPitch:0,heading:0,fromHeading:0};
   const target=v(),where=v(),normalPole=v(),endQ=new T.Quaternion(),soleQ=new T.Quaternion();
@@ -1636,17 +1636,17 @@
    for(const side of ['L','R']){
     const f=feet[side],dx=f.position.x-x,dz=f.position.z-z;
     let localX=c*dx-s*dz,localZ=s*dx+c*dz,under=surface(f.position.x,f.position.z),floor=f.position.y;
-    if(regalia&&regalia.stepSize&&side==='L'){
+    if(regalia&&regalia.stepSize&&side===regalia.leadFoot){
      // Step without changing the saved gait contacts. The rear heel
      // pivots about the toe via the existing ankle solver below.
-     localZ+=regalia.stepSize;localX+=.12*regalia.stepSize;
+     localZ+=regalia.stepSize;localX+=(side==='L'?1:-1)*regalia.width*regalia.stepSize;
      const sx=x+c*localX+s*localZ,sz=z-s*localX+c*localZ;
      floor+=tread(sx,sz,f.heading)-tread(f.position.x,f.position.z,f.heading)+regalia.lift;
      under=surface(sx,sz);
     }
     const air=Math.max(0,floor-under);
     shadow.patch(side==='L'?1:2,localX,under-y+.020,localZ+.044,.134+air*.12,.201+air*.12,.46*Math.exp(-air*9)*(1-fall)*(1-tuck));
-    const pitch=regalia&&side==='R'?f.pitch+regalia.toeOff:f.pitch;
+    const pitch=regalia&&side!==regalia.leadFoot?f.pitch+regalia.toeOff:f.pitch;
     const heading=f.heading-yaw,advance=ankleTravel(pitch);
     target.set(localX+Math.sin(heading)*advance,floor-y+ankleLift(pitch)+(fall?.045*fall:0),localZ+Math.cos(heading)*advance);
     target.sub(bones.hips.position).applyQuaternion(hipQInv);

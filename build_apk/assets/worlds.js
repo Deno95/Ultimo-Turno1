@@ -67,7 +67,9 @@ function create(kind,scene,options={}){
  const parliament=kind==='parliament';
  const parliamentStage=parliament?Math.max(1,Math.min(4,Math.trunc(options.stage)||4)):0;
  let chamber=null,coopPartner=null,replicating=false,roomTelevision=null;
- function bindCoopPartner(p){
+ let crew=[];
+ function bindCoopPartner(p,partners){
+  crew=partners||(p?[p]:[]);
   coopPartner=p;
   chamber?.presidencyFlag.record(p?recordFire:null);
  }
@@ -1501,12 +1503,18 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   const k=nearestStorey(p.y),stop=lift.stops[k];
   return lift.floor===k&&lift.phase==='open'?stop.entry:stop.call;
  }
- function trip(k,p,m=null){
+ function trip(k,team,aboard=[]){
   const l=lift;
-  l.to=k;l.riding=!!(p||m);l.phase=l.phase==='locked'?'moving':'closing';l.time=0;l.armed=false;
-  l.hostRiding=!!p;l.partnerRiding=!!m;
-  if(p){l.x=p.hp===0?-.48:p.x;l.z=p.hp===0?carZ:p.z}
-  if(m){l.mx=m.hp===0?.48:m.x;l.mz=m.hp===0?carZ:m.z}
+  l.to=k;l.riders=aboard;l.riding=aboard.some(Boolean);
+  l.phase=l.phase==='locked'?'moving':'closing';l.time=0;l.armed=false;
+  l.hostRiding=!!aboard[0];l.partnerRiding=!!aboard[1];
+  const n=aboard.filter(Boolean).length;
+  let j=0;
+  l.seats=team.map((who,i)=>{
+   if(!aboard[i])return null;
+   const x=(j++-(n-1)/2)*(n>3?.78:.96);
+   return {x,fromX:who.hp===0?x:who.x,fromZ:who.hp===0?carZ:who.z};
+  });
   l.stops[l.floor].interlock.destroyed=false;
  }
  function calling(p,k){
@@ -1518,30 +1526,27 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  function updateLift(dt,p){
   const l=lift,k=nearestStorey(p.y),stop=l.stops[l.floor];
   l.deltaY=0;l.waitingMate=false;
-  const m=coopPartner;
-  if(m&&!l.riding){
+  const team=[p,...crew];
+  if(crew.length&&!l.riding){
+   const other=team.reduce((a,b)=>b.hp>0&&!b.vy&&(!a||b.y>a.y)?b:a,null);
    // A downed player cannot call the lift from a breached lower storey.
-   // Return them to the call pad without healing; the teammate must still revive them.
-   const down=p.hp===0?p:m.hp===0?m:null,other=down===p?m:p;
-   if(down&&!down.vy&&!other.vy&&down.y<other.y-H+.05){
+   if(other)for(const down of team)if(down.hp===0&&!down.vy&&down.y<other.y-H+.05){
     const floor=nearestStorey(other.y),pad=l.stops[floor].call;
     down.x=pad.x;down.y=pad.y;down.z=pad.z;down.currentFloorIndex=floor;
    }
   }
   if(l.phase==='open'||l.phase==='locked'){
-   const mk=m?nearestStorey(m.y):-1;
-   if(Math.abs(p.y-k*H)<.06&&p.z>stopZ+.35||m&&Math.abs(m.y-mk*H)<.06&&m.z>stopZ+.35)l.armed=true;
-   if(calling(p,k)||m&&calling(m,mk)){
-    trip(calling(p,k)?k:mk,null);l.signal++;
+   if(team.some(w=>Math.abs(w.y-nearestStorey(w.y)*H)<.06&&w.z>stopZ+.35))l.armed=true;
+   const caller=team.find(w=>calling(w,nearestStorey(w.y)));
+   if(caller){
+    trip(nearestStorey(caller.y),team);l.signal++;
    }else if(l.phase==='locked')return;
-   else if(l.armed&&(l.floor<l.top||l.training)&&(insideCar(p)||m&&insideCar(m))){
-    // A fallen player can return alone after a breach. For an ordinary
-    // ascent both living players must be inside before the doors close.
-    const hostAboard=insideCar(p)||p.hp===0&&k===l.floor,guestAboard=m&&(insideCar(m)||m.hp===0&&mk===l.floor);
-    if(!hostAboard&&k<=l.floor||m&&!guestAboard&&mk<=l.floor){l.waitingMate=true;return}
+   else if(l.armed&&(l.floor<l.top||l.training)&&team.some(insideCar)){
+    const aboard=team.map(w=>insideCar(w)||w.hp===0&&nearestStorey(w.y)===l.floor);
+    if(team.some((w,i)=>!aboard[i]&&nearestStorey(w.y)<=l.floor)){l.waitingMate=true;return}
     const destination=l.training?(k+1)%count:l.top;
-    trip(destination,hostAboard?p:null,guestAboard?m:null);
-   }else if(!l.training&&l.floor===l.top&&(k!==l.top||p.z>stopZ+1.5)&&(!m||mk!==l.top||m.z>stopZ+1.5)){
+    trip(destination,team,aboard);
+   }else if(!l.training&&l.floor===l.top&&team.every(w=>nearestStorey(w.y)!==l.top||w.z>stopZ+1.5)){
     // Close only after the rider clears the threshold. A lower-floor
     // call remains available even when the next quota is still locked.
     l.phase='sealing';l.time=0;stop.interlock.destroyed=false;
@@ -1558,21 +1563,24 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   }else{
    const opening=l.phase==='opening',dx=.65+1.31*(opening?t:1-t);
    stop.leaves[0].position.x=-dx;stop.leaves[1].position.x=dx;
-   if(l.hostRiding&&!opening){p.x=l.x*(1-t)-(l.partnerRiding?.48:0)*t;p.z=l.z+(carZ-l.z)*t}
-   if(l.partnerRiding&&!opening){m.x=l.mx*(1-t)+(l.hostRiding?.48:0)*t;m.z=l.mz+(carZ-l.mz)*t}
+   if(l.riding&&!opening)for(let i=0;i<team.length;i++){
+    const seat=l.seats[i];if(!seat)continue;
+    team[i].x=seat.fromX*(1-t)+seat.x*t;team[i].z=seat.fromZ+(carZ-seat.fromZ)*t;
+   }
    if(f>=1){
     l.time=0;
     if(opening){
      stop.interlock.destroyed=true;stop.button.material.color.setHex(0x4af7c6);
      if(l.riding){
-      activeStage=l.floor;activeSpawns=spawnBanks[activeStage];l.riding=l.hostRiding=l.partnerRiding=false;
+      activeStage=l.floor;activeSpawns=spawnBanks[activeStage];l.riding=l.hostRiding=l.partnerRiding=false;l.riders=[];
      }else l.armed=true;
      l.phase='open';
     }else{stop.button.material.color.setHex(0xffad45);l.phase=l.phase==='sealing'?'locked':'moving'}
    }
   }
-  if(l.hostRiding){p.y=l.surface.y1;p.vx=p.vy=p.vz=p.speed=0}
-  if(l.partnerRiding){m.y=l.surface.y1;m.vx=m.vy=m.vz=m.speed=0}
+  if(l.riding)for(let i=0;i<team.length;i++)if(l.riders[i]){
+   const rider=team[i];rider.y=l.surface.y1;rider.vx=rider.vy=rider.vz=rider.speed=0;
+  }
  }
  function recoverLanding(p){
   if(!lift)return;
@@ -3123,7 +3131,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   const l=lift;
   return [doors.map(d=>Math.round(d.angle*1000)),[...damage.values()],breaches.slice(),fire.slice(),
    l?[activeStage,l.floor,l.top,l.to,liftStates.indexOf(l.phase),Math.round(l.surface.y1*1000),l.signal,
-    +l.hostRiding,+l.partnerRiding,+l.waitingMate,Math.round(l.stops[l.floor].leaves[1].position.x*1000)]:null];
+    +l.hostRiding,(+l.partnerRiding|(+!!l.riders?.[2]<<1)|(+!!l.riders?.[3]<<2)),+l.waitingMate,Math.round(l.stops[l.floor].leaves[1].position.x*1000)]:null];
  }
  function validScene(f){
   if(!Array.isArray(f)||f.length!==5)return false;
@@ -3141,7 +3149,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   if(!lift)return l===null;
   return Array.isArray(l)&&l.length===11&&l.every(Number.isInteger)&&l.every(v=>v>=0)&&
     l[0]<count&&l[1]<count&&l[2]<count&&l[3]<count&&l[4]<liftStates.length&&l[5]<=H*2000&&l[6]<2147483647&&
-    l[7]<=1&&l[8]<=1&&l[9]<=1&&l[10]>=650&&l[10]<=1960;
+    l[7]<=1&&l[8]<=7&&l[9]<=1&&l[10]>=650&&l[10]<=1960;
  }
  function applyScene([angles,holes,broken,flames,state],fx){
   if(lift){
@@ -3149,7 +3157,8 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    activeStage=state[0];activeSpawns=spawnBanks[activeStage];
    l.floor=state[1];l.top=state[2];l.to=state[3];l.phase=liftStates[state[4]];
    l.deltaY=state[5]/1000-l.surface.y1;l.surface.y1=l.surface.y2=l.car.position.y=state[5]/1000;
-   l.signal=state[6];l.hostRiding=!!state[7];l.partnerRiding=!!state[8];l.riding=l.hostRiding||l.partnerRiding;
+   l.signal=state[6];l.hostRiding=!!state[7];l.partnerRiding=!!(state[8]&1);l.riding=!!(state[7]||state[8]);
+   l.riders=[l.hostRiding,l.partnerRiding,!!(state[8]&2),!!(state[8]&4)];
    l.waitingMate=!!state[9];
    for(let i=0;i<count;i++){
     const stop=l.stops[i],dx=i===l.floor?state[10]/1000:.65;

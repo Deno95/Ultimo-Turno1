@@ -17,7 +17,7 @@ public final class LanBridge {
     private static final String PUMP =
         "(()=>{const b=window.TurnoLAN,c=window.UTCoop;if(!b||!c)return;" +
         "for(let i=0;i<16;i++){const raw=b.poll();if(!raw)break;" +
-        "const e=JSON.parse(raw);c.receive(e[0],e[1])}})()";
+        "const e=JSON.parse(raw);c.receive(e[0],e[1],e[2])}})()";
     private final WebView view;
     private final String relay;
     private final AtomicBoolean scheduled = new AtomicBoolean();
@@ -87,6 +87,12 @@ public final class LanBridge {
         });
     }
     @JavascriptInterface public boolean host() { return active && lan.start(true, null, null); }
+    @JavascriptInterface public boolean hostSquad(int players) {
+        return active && lan.hostSquad(players);
+    }
+    @JavascriptInterface public boolean sendTo(int seat, String text) {
+        return active && lan.sendTo(seat, text);
+    }
     @JavascriptInterface public boolean join(String ip, String code) {
         return active && lan.start(false, ip, code);
     }
@@ -94,6 +100,6 @@ public final class LanBridge {
     @JavascriptInterface public void close() { lan.close(); }
     @JavascriptInterface public String poll() {
         LanTransport.Event event = active ? lan.poll() : null;
-        return event == null ? "" : new JSONArray().put(event.kind).put(event.text).toString();
+        return event == null ? "" : new JSONArray().put(event.kind).put(event.text).put(event.seat).toString();
     }
 }

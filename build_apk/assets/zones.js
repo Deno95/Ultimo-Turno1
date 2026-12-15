@@ -67,7 +67,7 @@
  }
  // One instanced draw for ground embers, flame tongues, flash and dust.
  function effects(root){
-  const capacity=FIRE_CAP*20+BURN_CAP*3+8*10;
+  const capacity=FIRE_CAP*24+BURN_CAP*3+8*10;
   const geom=new T.InstancedBufferGeometry();
   geom.setIndex([0,1,2,2,3,0]);
   geom.setAttribute('position',new T.Float32BufferAttribute([-1,-1,0, 1,-1,0, 1,1,0, -1,1,0],3));
@@ -135,6 +135,16 @@
    for(const fire of fires){
     if(fire.life<=0)continue;
     const alpha=Math.min(1,fire.life*2);
+    // When the front reaches a wall or a prop, climb from the last
+    // floor patch to the actual strike height in the same instanced pass.
+    if(fire.wall>0){
+     const n=low?2:4;
+     for(let i=0;i<n;i++){
+      const drift=.06*Math.sin(time*5+i*2.35);
+      card(1,fire.p.x+drift,fire.p.y+.22+fire.wall*(i+1)/n,fire.p.z-drift,
+       .48,.39+.09*Math.sin(time*9+i),alpha,3.8*i);
+     }
+    }
     for(let i=0;i<fire.dots.length;i++){
      const dot=fire.dots[i];
      if(!dot.active||low&&i%2===1)continue;
@@ -206,15 +216,23 @@
     if(dot.active)dot.y=height;
    }
   }
-  function flame(p,guest=false){
+  function flame(p,guest=false,wall){
    if(disposed||replica||!p)return;
    const y=ground(p);
    if(!Number.isFinite(y)||Math.abs(y-p.y)>.75)return;
    let slot=fires[0];
    for(const fire of fires){
-    if(fire.life>0&&fire.p.distanceToSquared(p)<.12){slot=fire;break}
+    if(fire.life>0&&fire.p.distanceToSquared(p)<(wall===undefined?.12:.49)){
+     if(!wall&&fire.wall||fire.p.distanceToSquared(p)<.035){
+      fire.life=FIRE_TIME;fire.guest=guest;fire.wave||=wall!==undefined;
+      if(wall)fire.wall=wall;
+      return;
+     }
+     slot=fire;break;
+    }
     if(fire.life<slot.life)slot=fire;
    }
+   slot.wave=wall!==undefined;slot.wall=wall||0;
    layFire(slot,p.x,y,p.z);slot.life=FIRE_TIME;slot.guest=guest;
   }
   function inRange(enemy,p,radius){
@@ -234,6 +252,8 @@
      const burn=burns.find(b=>b.actor===enemy)||burns.find(b=>!b.life);
      if(!burn)continue;
      // Lifetime is decremented below for the time before this contact.
+     if(burn.actor!==enemy)burn.damage=BURN_DAMAGE;
+     if(latest.wave)burn.damage=Math.max(burn.damage,Math.ceil(enemy.hp*TICK/BURN_TIME));
      burn.actor=enemy;burn.life=BURN_TIME+step;burn.guest=latest.guest;
     }
    }
@@ -242,7 +262,7 @@
     if(!e)continue;
     if(e.hp>0&&!e.pendingImpact&&!e.falling&&!e.isBoss){
      burn.p.copy(e.p);source.set(e.p.x,e.p.y+.12,e.p.z);
-     damageEnemy(e,Math.min(e.hp,BURN_DAMAGE),burn.guest,source,'flame');
+     damageEnemy(e,Math.min(e.hp,burn.damage),burn.guest,source,'flame');
     }
     if(e.hp<=0){burn.life=0;burn.actor=null}
    }
@@ -322,12 +342,17 @@
    fx.draw(dt,fires,burns,targets);
   }
   const quantize=n=>Math.round(n*100)/100;
-  const rows=list=>list.filter(f=>f.life>.00499).map(f=>[quantize(f.p.x),quantize(f.p.y),quantize(f.p.z),quantize(f.life)]);
+  const rows=list=>list.filter(f=>f.life>.00499).map(f=>{
+   const row=[quantize(f.p.x),quantize(f.p.y),quantize(f.p.z),quantize(f.life)];
+   if(f.wall>0)row.push(quantize(f.wall));
+   return row;
+  });
   function state(){
    return [spent,rows(fires),targets.filter(t=>t.smoke>.00499).map(t=>[t.index,quantize(t.smoke)]),rows(burns)];
   }
   function validRows(values,cap,seconds){
-   return Array.isArray(values)&&values.length<=cap&&values.every(v=>Array.isArray(v)&&v.length===4&&
+   return Array.isArray(values)&&values.length<=cap&&values.every(v=>Array.isArray(v)&&
+    (v.length===4||cap===FIRE_CAP&&v.length===5&&v[4]>=.2&&v[4]<=1.8)&&
     v.every(x=>Number.isFinite(x)&&Math.abs(x)<=100)&&v[3]>0&&v[3]<=seconds);
   }
   function valid(packet){
@@ -355,7 +380,7 @@
     const f=fires[i],v=patches[i];
     if(!v){f.life=0;continue}
     if(!f.life||v[0]!==f.p.x||v[1]!==f.p.y||v[2]!==f.p.z)layFire(f,v[0],v[1],v[2]);
-    f.life=v[3];
+    f.life=v[3];f.wall=v[4]||0;
    }
    for(let i=0;i<burns.length;i++){
     const b=burns[i],v=figures[i];

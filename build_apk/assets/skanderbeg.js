@@ -343,15 +343,15 @@
    blending:T.AdditiveBlending,vertexColors:true,forceSinglePass:true,toneMapped:false});
   const ribbon=new T.Mesh(g,material);
   ribbon.name='Scia della lama';ribbon.frustumCulled=false;ribbon.renderOrder=4;ribbon.visible=false;model.add(ribbon);
-  function update(index,proc,facing,burning){
+  function update(index,proc,facing,burning,tier,hand){
    ribbon.visible=proc>.30&&proc<.72;
    if(!ribbon.visible)return;
    ribbon.rotation.y=facing;
-   material.color.setHex(burning?0xff932d:0xc6e8ff);
+   material.color.setHex(burning?0xff932d:tier===3?0xffda83:hand?0x8abcff:0xc6e8ff);
    material.opacity=T.MathUtils.smoothstep(proc,.30,.445)*(1-T.MathUtils.smoothstep(proc,.56,.72));
-   const span=Math.min(proc-.30,index===3?.083:.096);
+   const span=Math.min(proc-.30,tier>=2?.131:index===3?.083:.096);
    for(let i=0;i<=slices;i++){
-    host.UTSword.pose(index,proc-span*i/slices,q);
+    host.UTSword.pose(index,proc-span*i/slices,q,tier,hand);
     for(let j=0;j<rows;j++){
      const r=radii[j];
      pos.setXYZ(i*rows+j,q.x+q.dx*r,q.y+q.dy*r,q.z+q.dz*r);
@@ -359,9 +359,9 @@
    }
    pos.needsUpdate=true;
   }
-  return {update,dispose(){g.dispose();material.dispose()}};
+  return {update,hide(){ribbon.visible=false},dispose(){g.dispose();material.dispose()}};
  }
- function create({T,model,bones,geo,mat,arms,solve}){
+ function create({T,model,bones,geo,mat,arms,solve,skTier=0}){
   const V=()=>new T.Vector3(),Q=()=>new T.Quaternion(),Y=V().set(0,1,0);
   const metal=mat('skanderbeg-metal',()=>new T.MeshStandardMaterial({vertexColors:true,metalness:.63,roughness:.39,side:T.DoubleSide}));
   const hair=mat('skanderbeg-hair',()=>new T.MeshStandardMaterial({vertexColors:true,roughness:.92,side:T.DoubleSide}));
@@ -381,20 +381,28 @@
    mount(bones['foot'+side],'Sabatone',sabaton);
    mount(bones['shin'+side],'Schiniere '+side,b=>greave(b,s));
   }
-  const cloakMesh=cloak(T,bones.spine,mat),trail=bladeTrail(T,model);
-  const sword=new T.Group();sword.name='Spada';sword.userData.weapon='sword';model.add(sword);
+  const cloakMesh=cloak(T,bones.spine,mat);
   const bright=mat('skanderbeg-burning',()=>new T.MeshStandardMaterial({color:0xffe9aa,emissive:0xff6717,
    emissiveIntensity:2,roughness:.2,metalness:.26,side:T.DoubleSide}));
   const sharp=mat('skanderbeg-blade',()=>new T.MeshStandardMaterial({vertexColors:true,metalness:.56,roughness:.25,emissive:0x384356,side:T.DoubleSide}));
-  mount(sword,'Elsa',falchion);
-  const point=mount(sword,'Lama',blade,sharp),f=fire(T,sword,geo);
+  function armament(hand){
+   const sword=new T.Group();
+   sword.name=hand?'Seconda spada':'Spada';sword.userData.weapon='sword';model.add(sword);
+   mount(sword,'Elsa',falchion);
+   return {sword,point:mount(sword,'Lama',blade,sharp),f:fire(T,sword,geo),trail:bladeTrail(T,model)};
+  }
+  // Acquire the second rig lazily so unupgraded heroes keep their original cost.
+  const blades=[armament(0)],bodyPose={};
+  let tier=skTier;
   const local=V(),target=V(),offset=V(),direction=V(),pole=V(),wrist=Q(),forward=V(),turn=Q(),inv=Q(),swordQ=Q();
   const wristQ=Q().setFromAxisAngle(V().set(1,0,0),-Math.PI/2);
   const bladePose={},chest=bones.spine,hips=bones.hips,gripRadius=Math.hypot(.034,.105);
   const smooth=T.MathUtils.smoothstep;
   let index=0,proc=-1,aim=0,load=0,strike=0,twist=0,hipTurn=0,bank=0,time=0;
-  const rig={stepSize:0,lift:0,toeOff:0,step,pose,getBladeWorld,getTorchWorld,dispose};
+  const rig={leadFoot:'L',width:.12,stepSize:0,lift:0,toeOff:0,step,pose,getBladeWorld,getTorchWorld,dispose};
   function step(dt,state,elapsed,drive,fall,tuck){
+   if(Number.isInteger(state.skTier))tier=T.MathUtils.clamp(state.skTier,0,3);
+   if(tier&&!blades[1])blades.push(armament(1));
    index=state.slash|0;
    proc=Number.isFinite(state.slashProgress)&&!fall&&!tuck?state.slashProgress:-1;
    time=elapsed;
@@ -405,31 +413,50 @@
    // Load over the rear leg, plant, then uncoil from pelvis to shoulders.
    // The torso keeps rotating past contact. All phases track the synced
    // stroke clock so a late co-op snapshot can enter at any point.
-   const cross=index===2,wind=smooth(proc,0,.286),returning=smooth(proc,.696,1);
-   load=wind-smooth(proc,.286,.48);
-   strike=smooth(proc,.266,.562)-smooth(proc,.636,.99);
-   const coil=side*(wave?.69:cross?.86:.586);
-   hipTurn=coil*.38*(2*smooth(proc,.231,.562)-smooth(proc,0,.231)-smooth(proc,.654,.951));
-   twist=coil*.62*(2*smooth(proc,.32,.671)-wind-returning);
-   bank=side*(cross?.051:.105)*(load-strike);
-   const plant=1-smooth(drive,.04,.99);
-   rig.stepSize=p*(wave?.463:cross?.357:.38)*plant;
-   rig.lift=(wave?.105:.084)*plant*4*p*(1-p);
+   const cross=index===2,plant=1-smooth(drive,.04,.99);
    rig.toeOff=(wave?.34:cross?.27:.235)*plant*(smooth(proc,.27,.54)-smooth(proc,.646,.912));
-   hips.position.x+=plant*((wave?.066:.047)*strike-.042*load);
-   hips.position.z+=(wave?.17:cross?.102:.123)*strike-.023*load;
-   hips.position.y-=(wave?.151:cross?.093:.111)*strike+.033*load;
+   if(tier){
+    const high=tier>=2,b=host.UTSword.body(index,proc,tier,bodyPose);
+    hipTurn=b.hipTurn;twist=b.twist;bank=b.bank;
+    rig.leadFoot=side===1?'L':'R';
+    rig.width=cross?.69:high?.32:.19;
+    const stride=high?(wave?.56:cross?.365:.478):(wave?.44:.365);
+    rig.stepSize=p*plant*stride;
+    rig.lift=(high?.142:.087)*plant*4*p*(1-p);
+    if(high)rig.toeOff*=1.33;
+    hips.position.x+=b.x;
+    hips.position.z+=b.z;
+    hips.position.y+=b.y;
+   }else{
+    const wind=smooth(proc,0,.286),returning=smooth(proc,.696,1);
+    load=wind-smooth(proc,.286,.48);
+    strike=smooth(proc,.266,.562)-smooth(proc,.636,.99);
+    const coil=side*(wave?.69:cross?.86:.586);
+    hipTurn=coil*.38*(2*smooth(proc,.231,.562)-smooth(proc,0,.231)-smooth(proc,.654,.951));
+    twist=coil*.62*(2*smooth(proc,.32,.671)-wind-returning);
+    bank=side*(cross?.051:.105)*(load-strike);
+    rig.leadFoot='L';rig.width=.12;
+    rig.stepSize=p*(wave?.463:cross?.357:.38)*plant;
+    rig.lift=(wave?.105:.084)*plant*4*p*(1-p);
+    hips.position.x+=plant*((wave?.066:.047)*strike-.042*load);
+    hips.position.z+=(wave?.17:cross?.102:.123)*strike-.023*load;
+    hips.position.y-=(wave?.151:cross?.093:.111)*strike+.033*load;
+   }
    hips.rotation.y+=hipTurn;
    hips.rotation.z+=.33*bank;
-   sword.visible=fall<.35&&tuck<.21;
-   f.plume.visible=!!state.flaming;
-   f.plume.material.uniforms.clock.value=time;
-   point.material=state.flaming?bright:sharp;
+   for(let hand=0;hand<blades.length;hand++){
+    const {sword,f,point,trail}=blades[hand];
+    sword.visible=fall<.35&&tuck<.21&&(hand===0||tier>0);
+    if(!sword.visible){trail.hide();f.plume.visible=false;continue}
+    f.plume.visible=!!state.flaming;
+    f.plume.material.uniforms.clock.value=time+.27*hand;
+    point.material=state.flaming?bright:sharp;
+   }
    const impulse=smooth(proc,.302,.52)-smooth(proc,.526,.71);
-   cloakMesh.update(dt,time,drive,hipTurn+twist,Math.max(fall,tuck),impulse*(wave?1:.72));
+   cloakMesh.update(dt,time,drive,hipTurn+twist,Math.max(fall,tuck),impulse*(tier>=2?1.32:wave?1:.72));
   }
   function pose(upper,applyHeadTaunt){
-   const lean=.055+.044*upper.drive+(index===3?.237:index===2?.115:.178)*strike-.121*load;
+   const lean=.055+.044*upper.drive+(tier?bodyPose.lean:(index===3?.237:index===2?.115:.178)*strike-.121*load);
    const turnHead=Math.atan2(Math.sin(aim),Math.cos(aim));
    const facing=T.MathUtils.clamp(turnHead,-.92,.92);
    chest.rotation.set(lean+.04*upper.hurtFront,facing+twist,bank-.044*upper.hurtSide,'YXZ');
@@ -437,22 +464,26 @@
    bones.neck.rotation.set(-lean*.4,-counter*.45,-bank*.48);
    bones.head.rotation.set(-lean*.39+.01*upper.idle,-counter*.45,.023*upper.hurtSide-bank*.5);
    if(proc<0||proc>.9)applyHeadTaunt();
-   const q=host.UTSword.pose(index,proc,bladePose);
-   trail.update(index,proc,facing,f.plume.visible);
-   turn.setFromAxisAngle(Y,facing);
-   sword.position.set(q.x,q.y,q.z).applyQuaternion(turn);
-   forward.set(q.dx,q.dy,q.dz);
-   sword.quaternion.setFromUnitVectors(Y,forward).premultiply(turn);
-   // Express the sword in the chest's moving coordinate frame. Wrist and
-   // elbow targets move with the hilt; no independent hand interpolation.
-   inv.copy(hips.quaternion).invert();
-   local.copy(sword.position).sub(hips.position).applyQuaternion(inv).sub(chest.position);
-   inv.premultiply(turn.copy(chest.quaternion).invert());
-   local.applyQuaternion(turn);swordQ.copy(inv).multiply(sword.quaternion);
-   for(const side of ['L','R']){
-    const s=side==='L'?1:-1;
-    target.set(0,-.072*s,0).applyQuaternion(swordQ).add(local);
-    // Let each wrist roll towards its own shoulder while both palms remain on the grip.
+   for(let hand=0;hand<blades.length;hand++){
+    const {sword,trail,f}=blades[hand];
+    if(hand&&!tier)continue;
+    const q=host.UTSword.pose(index,proc,bladePose,tier,hand);
+    trail.update(index,proc,facing,f.plume.visible,tier,hand);
+    turn.setFromAxisAngle(Y,facing);
+    sword.position.set(q.x,q.y,q.z).applyQuaternion(turn);
+    forward.set(q.dx,q.dy,q.dz);
+    sword.quaternion.setFromUnitVectors(Y,forward).premultiply(turn);
+    // Express each grip in the independently rotating chest's frame.
+    inv.copy(hips.quaternion).invert();
+    local.copy(sword.position).sub(hips.position).applyQuaternion(inv).sub(chest.position);
+    inv.premultiply(turn.copy(chest.quaternion).invert());
+    local.applyQuaternion(turn);swordQ.copy(inv).multiply(sword.quaternion);
+    if(!tier||hand===1)grip('L',1);
+    if(!tier||hand===0)grip('R',-1);
+   }
+  }
+  function grip(side,s){
+    target.set(0,tier?.018:-.072*s,0).applyQuaternion(swordQ).add(local);
     offset.set(.034*s,0,-.105).applyQuaternion(swordQ).normalize();
     pole.copy(arms[side].first.position).sub(target).normalize();
     direction.copy(offset).lerp(pole,.82).normalize();
@@ -460,10 +491,10 @@
     target.addScaledVector(direction,gripRadius);
     pole.set(s*.8,-.81,-.44);
     solve(arms[side],target,pole,wrist);
-   }
   }
-  function getBladeWorld(base,tip){
-   if(!sword.visible)return false;
+  function getBladeWorld(base,tip,hand=0){
+   const sword=blades[hand]?.sword;
+   if(!sword?.visible)return false;
    sword.updateWorldMatrix(true,false);
    base.set(0,.19,0).applyMatrix4(sword.matrixWorld);
    tip.set(0,1.4,0).applyMatrix4(sword.matrixWorld);return true;
@@ -473,7 +504,7 @@
    dir.set(0,0,1).transformDirection(chest.matrixWorld);
    return true;
   }
-  function dispose(){cloakMesh.dispose();trail.dispose();f.dispose()}
+  function dispose(){cloakMesh.dispose();for(const {trail,f} of blades){trail.dispose();f.dispose()}}
   return rig;
  }
  host.UTSkanderbeg={create};

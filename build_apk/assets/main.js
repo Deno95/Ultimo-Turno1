@@ -232,7 +232,7 @@
   let audio=null,noise=null,ambienceSeed=727;
   let menuAudio=null,environmentAudio=null;
   const soundBus=key=>window.UTAccess.bus(audio,key);
-  let partnerName='';
+  let partnerNames=[];
   function showMenuAudio(seconds=.9){
     if(section==='menu'&&!devicePaused&&!document.hidden)menuAudio?.menu(true,seconds);
   }
@@ -783,7 +783,7 @@
   }
   function stopTauntAudio(pausing=false){
     window.UTAccess.clear();
-    tauntGeneration++;hero?.stopTaunt();combat?.mateActor?.stopTaunt();clearTimeout(tauntTimer);tauntTimer=0;
+    tauntGeneration++;hero?.stopTaunt();combat?.mateActors?.forEach(a=>a.stopTaunt());clearTimeout(tauntTimer);tauntTimer=0;
     if(!pausing)pendingTaunts.length=0;
     else if(activeTauntSource&&audio.currentTime<activeTauntStart){
       // A pause during the head turn precedes the first audible sample.
@@ -808,12 +808,15 @@
       }
       if(tauntBuffers[idx]===undefined)return;
     }
-    tauntFromMate=pendingTaunts.shift()&&!!combat?.mateActor;
-    const buf=tauntBuffers[idx],generation=tauntGeneration,speaker=tauntFromMate?combat.mateActor:hero;
+    tauntFromMate=pendingTaunts.shift();
+    const peer=tauntFromMate?combat?.partners?.findIndex(p=>p.seat===tauntFromMate.seat):-1;
+    const mate=peer>=0?combat.partners[peer]:null;
+    const partnerName=mate&&partnerNames[mate.seat]||'Compagno';
+    const buf=tauntBuffers[idx],generation=tauntGeneration,speaker=mate?combat.mateActors[peer]:hero;
     const next=()=>{
       if(generation!==tauntGeneration)return;
       window.UTAccess.finish(speaker);
-      if(hero===speaker||combat?.mateActor===speaker)speaker.finishTaunt();
+      if(hero===speaker||combat?.mateActors?.includes(speaker))speaker.finishTaunt();
       duck();
       tauntTimer=setTimeout(()=>{
         if(generation!==tauntGeneration)return;
@@ -822,7 +825,7 @@
     };
     if(audio?.state==='running'&&buf){
       const src=audio.createBufferSource(),gain=audio.createGain();
-      const mate=tauntFromMate&&combat.partner;
+
       const distance=mate?Math.hypot(mate.x-player.x,mate.y-player.y,mate.z-player.z):0;
       src.buffer=buf;activeVoiceLevel=.92/(1+distance*.13);gain.gain.value=activeVoiceLevel;src.connect(gain);gain.connect(soundBus('voices'));
       activeTauntSource=src;activeTauntGain=gain;
@@ -837,7 +840,7 @@
     }else{
       const duration=window.UTRoster.speechSeconds[TAUNT_URLS[idx]]||1;
       speaker.playTaunt(duration,{get currentTime(){return performance.now()/1000}},idx);
-      window.UTAccess.speak(speaker,'hero',idx+1,tauntFromMate?partnerName:activeHero().name,tauntFromMate?combat.partner:null,duration,.14);
+      window.UTAccess.speak(speaker,'hero',idx+1,mate?partnerName:activeHero().name,mate,duration,.14);
       tauntTimer=setTimeout(next,1000*duration+140);
     }
     tauntIndex=(idx+1)%TAUNT_URLS.length;
@@ -902,7 +905,7 @@
       restoreShoulder();ui.setBulletCam(false);resetInput();aimLayoutDirty=true;hudClock=1;
       playTauntCue();return;
     }
-    if(type==='taunt'){pendingTaunts.push(!!data?.partner);playTauntCue();return;}
+    if(type==='taunt'){pendingTaunts.push(data?.partner?{seat:data.seat??Number(data.partner)}:null);playTauntCue();return;}
     if(type==='bossSpeech'){speakBoss(data);return;}
     if(type==='bossSilence'){if(!data.actor||bossActor===data.actor)silenceBoss();return;}
     if(type==='reload'&&playMechanism(data.weapon,data.duration))return;
@@ -1023,6 +1026,7 @@
   function makeActor(look) {
     if(hero){scene.remove(hero.root);hero.dispose();}
     window.ArcCombat.applyHero(player,look.id);
+    player.skTier=player.sword&&!session?.trial?(profile.skTier?.()||0):0;
     hero=window.ArcActors.create(look,false);
     hero.equip(player.sword?'sword':'pistol');
     scene.add(hero.root);carried='';heroTime=0;heroHP=100;
@@ -1132,7 +1136,7 @@
       beginPlay();
       if(devicePaused||document.hidden)coopLink.setPaused(true);
     },
-    input(packet){return combat?.input?.(packet)},
+    input(packet,seat){return combat?.input?.(packet,seat)},
     frame(packet,snap){return combat?.frame?.(packet,snap)},
     snapshot(){return combat?.snapshot?.()},
     pause(on){
@@ -1198,7 +1202,7 @@
       menuAudio?.team(data.down,data.mateDown);
     }
     if(session.mode==='coop'&&world.kind==='office'&&combat.partner){
-      const floor=world.floorIndexAt(combat.partner.y);
+      const floor=world.floorIndexAt((combat.partners?.find(p=>p.seat===data.mateSeat)||combat.partner).y);
       data.mateFloor=floor!==world.floorIndexAt(player.y)?floor+1:0;
     }
     world.direction?.sync(data);
@@ -1255,8 +1259,8 @@
     cleanCombat();
     splashCursor=0;ambienceSeed=727+level*391;lastCry=-1;
     warmLines(arcade?window.UTRoster.levelBosses[level-1]:null);
-    session={mode,world:kind,level,trial,retry:!!request.retry};
-    reducedEffects=0;fastWindows=0;
+    session={mode,world:kind,level,trial,retry:!!request.retry,seat:request.info?.seat??0,count:request.info?.count||1};
+    reducedEffects=session.count>=3?1:0;fastWindows=0;
     frameStat={age:0,sum:0,count:0};
     player.invulnerable=false;
     exitPath=[];exitPathTime=-Infinity;routeTarget=null;
@@ -1288,8 +1292,10 @@
       const mateLook=request.info.mateId==='custom'
         ? window.UTCustom.look(request.info.mateCustom)
         : HEROES.find(h=>h.id===request.info.mateId);
-      partnerName=mateLook?.name||'Compagno';
-      combat=window.UTCoopGame.create({...options,...request.info,mateLook,link:coopLink});
+      
+      const looks=request.info.roster?.map(({id,custom})=>id==='custom'?window.UTCustom.look(custom):HEROES.find(h=>h.id===id));
+      partnerNames=looks?.map(h=>h?.name)||[mateLook?.name];
+      combat=window.UTCoopGame.create({...options,...request.info,looks,mateLook,link:coopLink});
       Object.assign(prior,player);
     }else combat=window.ArcCombat.create(options);
     if(arcade){
@@ -1392,7 +1398,9 @@
     ui.openPause(pending);
     voiceAttempt(()=>stopTauntAudio(true));voiceAttempt(stopZombieAudio);voiceAttempt(()=>stopAmbience(true));
   }
-  function resumeLocal(){if(section!=='paused')return;devicePaused=false;resetInput();section='playing';clock=0;acc=0;ui.showGame();world?.direction?.resume();startAmbience();playTauntCue();}
+  function resumeLocal(){if(section!=='paused')return;
+    if(player.sword&&session?.mode!=='coop'&&!session?.trial)player.skTier=profile.skTier?.()||0;
+    devicePaused=false;resetInput();section='playing';clock=0;acc=0;ui.showGame();world?.direction?.resume();startAmbience();playTauntCue();}
   function background(){
     story?.pause();pause();devicePaused=true;clock=0;acc=0;
     window.UTAccess.stopPreview();menuAudio?.menu(false,.05);environmentAudio?.stop();
@@ -1453,7 +1461,7 @@
     // Costly full-scene passes go first. Only restore after three stable windows.
     if(quality.high){
       if(ms>34&&reducedEffects<2){reducedEffects++;fastWindows=0;}
-      else if(ms<22&&reducedEffects>0){
+      else if(ms<22&&reducedEffects>(session?.count>=3?1:0)){
         if(++fastWindows>=3){reducedEffects--;fastWindows=0;}
       }else fastWindows=0;
     }
@@ -1475,7 +1483,7 @@
   }
   function onLift(){
     const lift=world?.lift;
-    return session?.mode==='coop'?(combat?.guest?lift?.partnerRiding:lift?.hostRiding):lift?.riding;
+    return session?.mode==='coop'?(lift?.riders?.[session.seat]??(combat?.guest?lift?.partnerRiding:lift?.hostRiding)):lift?.riding;
   }
   function tick(dt) {
     hurtAge=Math.min(HURT_TIME,hurtAge+dt);blastAge=Math.min(9,blastAge+dt);
@@ -1491,7 +1499,7 @@
       combat.guestStep(dt,input,yaw,pitch,impact);
       if(section!=='playing')return;
       const lift=world.lift;
-      if(lift?.partnerRiding)camera.position.y+=player.y-prior.y;
+      if(onLift())camera.position.y+=player.y-prior.y;
       if(lift&&lift.signal!==lift.playedSignal){lift.playedSignal=lift.signal;cue('lift')}
       kick*=Math.exp(-dt*12.5);
       hudClock+=dt;if(hudClock>=.09){hudClock=0;sendHUD()}
@@ -1499,7 +1507,7 @@
     }
     const {vx,vz,rolling,rollYaw}=combat.movePlayer(dt,input,yaw);
     if(session.mode==='coop'){
-      world.update(dt,[player,combat.partner,...combat.actors()]);
+      world.update(dt,[player,...(combat.partners||[combat.partner]),...combat.actors()]);
       combat.hostStep(dt,yaw,pitch);
     }else world.update(dt,[player,...combat.actors()]);
     const lift=world.lift;
@@ -1593,7 +1601,7 @@
     const canAim=!down&&section==='playing'&&!combat?.motion.rolling;
     const slashProgress=down?-1:combat?.slashProgress??-1;
     const facing=slashProgress>=0?combat.slashYaw:yaw;
-    hero.update(dt,{slash:combat?.slash??3,slashProgress,flaming:!down&&!!combat?.flaming,
+    hero.update(dt,{skTier:player.skTier||0,slash:combat?.slash??3,slashProgress,flaming:!down&&!!combat?.flaming,
       rollProgress:combat?.motion.rollProgress||0,rollYaw:combat?.motion.rollYaw,
       reloadProgress:combat?.reloadProgress??-1,x:pose.x,y:pose.y,z:pose.z,yaw:slashProgress>=0?facing:pose.yaw,vx:player.vx,vz:player.vz,speed:player.speed,
       moving:player.speed>.035,footHeight:floorSample,aiming:canAim&&!player.sword,
@@ -1704,6 +1712,7 @@
   }
   function followBullet(c){
     shoulderPos.copy(camera.position);shoulderRot.copy(camera.quaternion);
+    if(c.sword&&window.UTWaveFX?.followCut)return window.UTWaveFX.followCut({c,camera,world,hero,shoulderPos,shoulderRot,cineSide,gameplayCam});
     const close=T.MathUtils.smoothstep(c.flight,.80,1);
     const enter=T.MathUtils.smoothstep(c.elapsed,0,.15);
     const weight=enter*(1-c.back);
@@ -2066,8 +2075,8 @@
   ui.setAutoQuality?.(autoQuality);
   ui.init({start,selectHero,buyHero,createHero,
     campaignCompleted:()=>progress.completed,replayEnding:showEnding,
-    coopHost(level){return coopLink?.host(selectedHeroId,undefined,hostedLevel(level))},
-    coopHostOnline(level){return coopLink?.host(selectedHeroId,window.UTRelay,hostedLevel(level))},
+    coopHost(level,count){return coopLink?.host(selectedHeroId,undefined,hostedLevel(level),count)},
+    coopHostOnline(level,count){return coopLink?.host(selectedHeroId,window.UTRelay,hostedLevel(level),count)},
     coopNext(){return coopLink?.next()},
     coopJoinOnline(code){coopLink?.join('',code,selectedHeroId,window.UTRelay)},
     coopJoin(ip,code){coopLink?.join(ip,code,selectedHeroId)},

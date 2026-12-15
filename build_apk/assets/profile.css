@@ -15,3 +15,44 @@
   border:1px solid #eeb36c;pointer-events:none;border-radius:6px;
   font:700 16px/1.25 'Barlow Condensed',Arial,sans-serif;text-align:center;
 }
+
+/* Training and one-use equipment share the shop's colors and touch targets. */
+body[data-screen="heroBoost"] #menuShade {background:none}
+body:is([data-screen="heroBoost"],[data-screen="boostConfirm"]) #panelBody>* {flex-shrink:0}
+body[data-screen="heroBoost"] #panelBody {gap:8px}
+.boostHead {
+  display:flex;align-items:baseline;justify-content:space-between;
+  flex-wrap:wrap;gap:4px;padding-block:2px 6px;border-bottom:1px solid #ffffff26;
+}
+.boostHead strong,#drawer .boostRow .shopInfo>strong {
+  font:700 clamp(18px,2.1vw,24px)/1.1 'Barlow Condensed',Arial,sans-serif;
+}
+.boostHead span {font:600 14px/1.2 Roboto,sans-serif;color:#f8cc7f;font-variant-numeric:tabular-nums}
+#drawer .boostRow {padding:9px;min-height:64px;gap:10px}
+#drawer .boostRow .shopInfo {gap:5px}
+#drawer .boostRow .shopInfo small {font-size:clamp(12px,1.3vw,16px)}
+#drawer .boostRow .shopOffer {width:clamp(108px,12vw,142px)}
+#drawer .boostRow .shopOffer small {color:#bdbec6}
+#drawer .boostRow button.owned {background:#132925;color:#94ddc7}
+#drawer .boostRow button {line-height:1.15;white-space:normal}
+#drawer #boostHero {letter-spacing:.02em;min-height:44px;font:700 19px/1 'Barlow Condensed',sans-serif}
+#drawer #boostHero i {font-size:15px}
+#drawer .sawBoost {grid-column:1/-1;background:linear-gradient(110deg,#35261d,#211f22);border-color:#9c7248}
+#drawer .sawBoost .shopInfo>strong {color:#ffd58f}
+#drawer .sawBoost .shopOffer {width:clamp(120px,22vw,195px)}
+#drawer .sawBoost[data-state="armed"] .shopBuy {
+  background:#473733;color:#ffd9c7;border-color:#ffc6a5;
+}
+#drawer .sawBoost:is([data-state="active"],[data-state="ready"]) {
+  border-color:#518d7f;background:linear-gradient(110deg,#18312d,#1c2429);
+}
+#drawer .sawBoost:is([data-state="active"],[data-state="ready"]) .shopInfo>strong {color:#94ddc7}
+#drawer #cancelPurchase {color:#e4e6ed;background:#24252c}
+@media (max-height:440px) and (orientation:landscape),(max-width:380px) {
+  body[data-screen="heroBoost"] #drawer {padding-inline:10px}
+  body[data-screen="heroBoost"] #panelBody {gap:6px}
+  #drawer .boostRow {padding:6px;gap:7px;min-height:58px}
+  #drawer .boostRow .shopInfo {gap:3px}
+  #drawer .boostRow .shopOffer {width:100px}
+  #drawer .boostRow .shopOffer button {font-size:13px}
+}

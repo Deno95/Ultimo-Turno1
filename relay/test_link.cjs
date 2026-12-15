@@ -10,9 +10,9 @@ const customAppearance=[
 ];
 const ip='192.168.17.7',code='00307261';
 const shortFinal=process.argv.includes('--short-final');
-const quota=[12,24,36,42,48,54,60,66,72,78,84,90,shortFinal?58:96];
+const quota=[12,24,36,42,48,54,60,66,72,72,77,82,shortFinal?58:86];
 const outcome=(level,won=true)=>({level,score:90,kills:won?quota[level-1]:1,mode:'coop',
- personalKills:won?quota[level-1]/2:1,mateKills:won?quota[level-1]/2:0,rescues:0,mateRescues:0});
+ personalKills:won?Math.ceil(quota[level-1]/2):1,mateKills:won?Math.floor(quota[level-1]/2):0,rescues:0,mateRescues:0});
 function mirror(stats){
  return {...stats,personalKills:stats.mateKills,mateKills:stats.personalKills,
   rescues:stats.mateRescues,mateRescues:stats.rescues};
@@ -119,10 +119,11 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   connect();assert(!a.link.playing&&a.link.isHost&&!b.link.isHost);
   flush();
   const variant=shortFinal?'B':'A';
-  assert.deepEqual(a.entries('load')[0][1],{host:true,localId:'salo',mateId:'aaron',mateCustom:null,seed:2741922,level:1,variant,continuing:false});
-  assert.deepEqual(b.entries('load')[0][1],{host:false,localId:'aaron',mateId:'salo',mateCustom:null,seed:2741922,level:1,variant,continuing:false});
-  assert.deepEqual(a.entries('connected')[0][1],{host:true,level:1,variant});
-  assert.deepEqual(b.entries('connected')[0][1],{host:false,level:1,variant});
+  const roster=['salo','aaron'].map(id=>({id,custom:null,skTier:0,boosts:{damage:0,speed:0,reload:0},saw:false}));
+  assert.deepEqual(a.entries('load')[0][1],{host:true,count:2,seat:0,roster,localId:'salo',mateId:'aaron',mateCustom:null,seed:2741922,level:1,variant,continuing:false});
+  assert.deepEqual(b.entries('load')[0][1],{host:false,count:2,seat:1,roster,localId:'aaron',mateId:'salo',mateCustom:null,seed:2741922,level:1,variant,continuing:false});
+  assert.deepEqual(a.entries('connected')[0][1],{host:true,level:1,count:2,variant});
+  assert.deepEqual(b.entries('connected')[0][1],{host:false,level:1,count:2,variant});
   const first=online?b:a,second=online?a:b;
   first.loaded.resolve();await turn();flush();
   assert(!a.link.playing&&!b.link.playing&&!a.link.sendFrame({})&&!b.link.sendInput([]));
@@ -185,7 +186,7 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   const {b,connect,queue,flush,shut}=pair(true,'custom','edo');
   connect();
   const packet=JSON.parse(queue[0][1]);
-  packet[2][1]=['custom',design];
+  packet[2][1].custom=design;
   queue[0][1]=JSON.stringify(packet);
   flush();
   assert(!b.link.active&&!b.entries('load').length);
@@ -199,7 +200,7 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   const {a,b,connect,queue,flush,shut}=pair();
   connect();
   const p=JSON.parse(queue[0][1]);
-  assert.equal(p[2][0],'UT/2.1/6');
+  assert.equal(p[2][0],'UT/2.2/7');
   p[2][0]='UT/2.0/5';queue[0][1]=JSON.stringify(p);
   flush();assert(!b.link.active&&!b.entries('load').length);
   assert.match(b.entries('closed')[0][1],/incompatibili/);
@@ -401,6 +402,23 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   }else for(const p of [a,b])assert.equal(p.entries('closed').length,1);
   shut();
  }
+ for(const seats of [3,4])await squadLAN(seats);
+ // A reconnect in the loading barrier cannot cause duplicate ready packets
+ // to arrive in the first gameplay tick.
+ for(const side of ['a','b','both']){
+  const {a,b,connect,flush,shut}=pair(true);
+  connect(3);flush();
+  if(side==='a')a.loaded.resolve();
+  if(side==='b')b.loaded.resolve();
+  await turn();flush();
+  for(const p of [a,b])p.receive('reconnecting',30000);
+  a.loaded.resolve();b.loaded.resolve();await turn();
+  for(const p of [a,b])p.receive('resumed');
+  flush();await turn();flush();
+  assert(a.link.playing&&b.link.playing);
+  assert(!a.entries('closed').length&&!b.entries('closed').length);
+  shut();
+ }
  if(process.argv.includes('--game'))await campaign();
  console.log('OK · paired LAN and online links, barrier, sequence, pause, replay, timeouts, malformed packets, backpressure and teardown');
 })().catch(err=>{console.error(err);process.exitCode=1});
@@ -593,7 +611,7 @@ async function campaign(){
     invalid.entities.z[2][0][1]=1000;
     assert(!b.game.frame(invalid,true),'invalid hazard lifetime');
     const extraHP=copy(state);
-    extraHP.a[6]=a.player.maxHp+1;
+    extraHP.poses[0][6]=a.player.maxHp+1;
     assert(!b.game.frame(extraHP,true),'invalid hero health');
     assert(b.game.frame(copy(state),true));
     assert.equal(b.scene.getObjectByName('Estintori').count,hazards.targets.length-1);
@@ -619,4 +637,81 @@ async function campaign(){
    assert(p.link.playing);assert.equal(p.entries('load')[0][1].continuing,won);
   }
  }
+}
+
+// A real UTCoop instance per VM and one LAN bridge per phone. The native
+// host delivers the seat alongside inbound data and shares one invitation.
+async function squadLAN(count){
+ const queue=[],all=[],roles=['edo','skanderbeg','salo','aaron'];
+ function phone(i){
+  const p={seen:[],sent:[],frames:[],inputs:[],results:[],errors:[],started:0};
+  const lan={
+   hostSquad(n){assert(i===0&&n===count);return true},
+   join(address,token){assert(i>0&&address===ip&&token===code);return true},
+   send(text){assert(i>0);queue.push([0,text,i]);return true},
+   sendTo(seat,text){
+    assert(i===0&&seat>=1&&seat<count);
+    if(p.block===seat){p.block=null;return false}
+    queue.push([seat,text,1]);return true;
+   },
+   close(){}
+  };
+  const ctx={window:{TurnoLAN:lan},setTimeout,clearTimeout,setInterval,clearInterval};
+  vm.runInNewContext(script,ctx);
+  p.recv=ctx.window.UTCoop.receive;
+  p.link=ctx.window.UTCoop.create({
+   status:(key,data)=>p.seen.push([key,copy(data)]),
+   load:m=>{p.meta=copy(m)},
+   begin:()=>p.started++,
+   input:(v,seat)=>p.inputs.push([v[0],seat]),
+   frame:v=>p.frames.push(v.n),
+   finish:(win,stats)=>p.results.push([win,copy(stats)]),
+   closed:msg=>p.errors.push(msg)
+  });
+  return p;
+ }
+ function flush(){
+  let budget=60;
+  while(queue.length){
+   assert(--budget>0);
+   const [seat,text,id]=queue.shift();all[seat].recv('data',text,id);
+  }
+ }
+ for(let i=0;i<count;i++)all.push(phone(i));
+ const a=all[0];
+ try{
+  assert(a.link.host(roles[0],undefined,4,count));
+  a.recv('waiting',JSON.stringify({code,ip}),1);
+  for(let i=1;i<count;i++){
+   const pending=a.seen.at(-1);
+   assert.equal(pending[0],'waiting');assert.equal(pending[1].joined,i);
+   assert.deepEqual(pending[1].codes,[code]);
+   assert(all.every(p=>!p.started));
+   assert(all[i].link.join(ip,code,roles[i]));
+   a.recv('connected','host',i);all[i].recv('connected','guest',1);
+   flush();await turn();flush();
+  }
+  for(const [seat,p] of all.entries()){
+   assert.equal(p.started,1);assert.equal(p.meta.seat,seat);
+   assert.deepEqual(p.meta.roster.map(x=>x.id),roles.slice(0,count));
+   if(seat)assert(p.link.sendInput(controls(.2*seat)));
+  }
+  a.block=1;
+  assert(a.link.sendFrame({n:1}));assert(a.link.sendFrame({n:2}));flush();
+  assert.deepEqual(a.inputs,all.slice(1).map((_,i)=>[.2*(i+1),i+1]));
+  for(const [i,p] of all.entries())if(i)assert.deepEqual(p.frames,i===1?[2]:[1,2]);
+  assert(all.at(-1).link.setPaused(true));flush();
+  assert(all.every(p=>p.link.paused));
+  assert(a.link.setPaused(false));flush();
+  const result=all.map((p,i)=>({...outcome(4,false),kills:count,personalKills:1,mateKills:count-1}));
+  assert(a.link.end(false,result));flush();
+  for(const [i,p] of all.entries())assert.deepEqual(p.results,[[false,result[i]]]);
+  for(const p of all.slice(0,-1)){assert(p.link.next());flush()}
+  assert(all.every(p=>!p.link.playing));
+  assert(all.at(-1).link.next());flush();await turn();flush();
+  assert(all.every(p=>p.link.playing&&p.started===2&&!p.errors.length));
+  a.recv('closed','Interruzione LAN',count-1);
+  assert(!a.link.active&&a.errors.length===1);
+ }finally{for(const p of all)p.link.leave()}
+ console.log('OK · simulated LAN squad of '+count+', one code, per-seat backpressure, controls, pause and retry');
 }
