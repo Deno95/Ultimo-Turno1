@@ -101,8 +101,11 @@ function makeGame(g, kind, opts) {
   const world=g.ArcWorld.create(kind,scene,{stage:kind==='parliament' ? opts.level-9 : 4});
   const player={...world.spawn,yaw:0,vy:0,heroId:opts.heroId||'edo'};
   const partner={...player,x:player.x+.8,heroId:opts.partnerId||'edo'};
-  const game=g.ArcCombat.create({scene, world, player, partner, ...opts});
-  return {game,player,partner,world};
+  const partners=[partner];
+  for(let i=2;i<(opts.count||2);i++)partners.push({...player,x:player.x+.8*(i%2),z:player.z+.75});
+  const game=g.ArcCombat.create({scene, world, player, partner, partners, ...opts});
+  return {game,player,partner,partners,world};
 }
 
 module.exports = {gameStore,storage,makeGame,load,solo,pair,slots};
+

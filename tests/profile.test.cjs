@@ -189,14 +189,14 @@ test('the first encounter delay is optional and can be skipped exactly once',()=
 test('level 13 variant follows selection and host; interrupted rescue resets its timer and credits the right player',()=>{
   const g=gameStore(storage(),true);
   const list=g.ArcCombat.levels;
-  assert.equal(list[12],80);
+  assert.equal(list[12],72);
   assert.equal(g.UTProfile.write('turno.finale','B'),true);
   assert.equal(list[12],48);
   assert.equal(g.ArcCombat.coopQuota(13),58);
   for (const variant of ['A','B']) {
     for (const mode of ['coop','arcade']) {
       const {game,player,partner}=makeGame(g,'parliament',{mode,level:13,variant});
-      const solo=variant==='A'?80:48;
+      const solo=variant==='A'?72:48;
       assert.equal(game.state().total,mode==='coop'?Math.round(solo*1.2):solo);
       if (mode==='coop') {
         partner.hp=0;

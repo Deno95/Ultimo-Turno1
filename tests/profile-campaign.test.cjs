@@ -6,21 +6,22 @@ const {test} = require('node:test');
 const {gameStore,storage,makeGame,solo,pair} = require('./profile-fixture.cjs');
 
 const worlds = ['house','ship','office','parliament'];
-const original = [10,20,30,35,40,45,50,55,60,65,70,75,80];
-for (const mode of ['arcade','coop']) {
+const original = [10,20,30,35,40,45,50,55,60,60,64,68,72];
+for (const count of [1,2,3,4]) {
+  const mode=count===1?'arcade':'coop';
   const coOp = mode === 'coop';
   function stage(level,variant='A') {
     const saves = storage({[coOp?pair:solo]:JSON.stringify({unlocked:level})});
     const g = gameStore(saves,true,true);
     const kind = worlds[Math.min(Math.trunc((level-1)/3),3)];
     const base = variant==='B' ? 48 : original[level-1];
-    const expected = coOp ? Math.round(base*1.2) : base;
+    const expected = coOp ? Math.round(base*1.2)+(count-2)*10 : base;
     const final = [3,6,9,13].includes(level);
     const startBalance = g.ArcEconomy.points;
     const results = [];
     let entrances=0,transforms=0,rages=0;
-    const {game,player,partner,world} = makeGame(g,kind,{
-      mode,level,variant,ambushSeed:18,
+    const {game,player,partner,partners,world} = makeGame(g,kind,{
+      mode,level,variant,count,ambushSeed:18,
       onFinish(won,s){results.push({won,s});},
       effect(type,data){
         if (type==='bossEnter') entrances++;
@@ -29,10 +30,10 @@ for (const mode of ['arcade','coop']) {
       }
     });
     let gates=0,rides=0,atExit=false;
-    const players = coOp ? [player,partner] : [player];
+    const players = coOp ? [player,...partners] : [player];
     const moveBoth = p => {
       Object.assign(player,{x:p.x,y:p.y,z:p.z});
-      if(coOp) Object.assign(partner,{x:p.x+.65,y:p.y,z:p.z});
+      if(coOp) partners.forEach((v,i)=>Object.assign(v,{x:p.x+(i===0?.65:i===1?-.65:0),y:p.y,z:p.z+(i===2?-.4:0)}));
     };
     const dt=.1;
     game.prepareStage();
@@ -67,7 +68,7 @@ for (const mode of ['arcade','coop']) {
         }
       }
       for(const enemy of game._npcs) {
-        if (enemy.hp>0 && !enemy.falling) game.resolveEncounter(enemy, coOp&&enemy.id%2===1);
+        if (enemy.hp>0 && !enemy.falling) game.resolveEncounter(enemy, coOp?enemy.id%count:0);
       }
     }
     const summary=game.state();
@@ -94,6 +95,6 @@ for (const mode of ['arcade','coop']) {
     game.dispose();
     world.dispose();
   }
-  for(let level=1;level<=13;level++)test(mode+' · '+level+' · A',()=>stage(level));
-  test(mode+' · 13 · B',()=>stage(13,'B'));
+  for(let level=1;level<=13;level++)test(mode+' × '+count+' · '+level+' · A',()=>stage(level));
+  test(mode+' × '+count+' · 13 · B',()=>stage(13,'B'));
 }

@@ -285,7 +285,7 @@ def first_play(browser, origin):
         game_ready(page, "training", "house", 1)
         require(page.evaluate("""() => {
             const s=ArcGame.getSnapshot();
-            return s.trial && s.hero === 'skanderbeg' && s.combat.sword && s.player.maxHp===200;
+            return s.trial && s.hero === 'skanderbeg' && s.combat.sword && s.player.maxHp===250;
         }"""), "Sessione di prova assente")
         capture(page, "03-prova-skanderbeg")
         # Use the normal trial clock. Hold the on-screen button to exercise the effect.
@@ -368,6 +368,33 @@ def paired_play(browser, origin):
             require(not page.evaluate("() => !!window.seenPrologue"), "Prologo in co-op")
 
 
+def check_upgrades(browser, origin):
+    # A disposable profile confined to the loopback browser.
+    with run_context(browser, origin, completed=True) as visit:
+        page=visit()
+        tap(page, "#homeCoop")
+        tap(page, "#coopSize4")
+        require("32 zombie" in page.locator("#coopRules").inner_text().lower(), "Quota squadra")
+        capture(page,"14-squadra","coop")
+        tap(page, "#backBtn")
+        tap(page, "#homeHeroes")
+        tap(page, "#boostHero")
+        capture(page, "15-potenzia", "heroBoost")
+        tap(page, "#backBtn")
+        require(page.evaluate("""() => UTProfile.write('turno.ledger', {...UTProfile.read('turno.ledger'),points:16000000})"""), "Profilo di collaudo")
+        tap(page, '#heroChoices [data-hero="skanderbeg"]')
+        tap(page, "#buyHero")
+        tap(page, "#boostHero")
+        for i in range(1,4):
+            tap(page, "#technique"+str(i))
+            tap(page, "#confirmPurchase")
+        require(page.evaluate("() => UTProfile.skTier()===3 && ArcEconomy.points===0"), "Maestria")
+        tap(page, "#backBtn")
+        tap(page, "#heroDemo")
+        page.wait_for_timeout(300)
+        capture(page, "16-doppia-spada", "heroes")
+
+
 def tablet_play(browser,origin):
     """Render a fresh campaign using tablet-sized mobile viewports."""
     with run_context(browser, origin, completed=True) as visit:
@@ -429,6 +456,7 @@ def main():
         browser = launch(pw)
         try:
             if DEVICE != "phone":
+                check_upgrades(browser,origin)
                 tablet_play(browser,origin)
                 return
             feature_banner(browser, origin)
