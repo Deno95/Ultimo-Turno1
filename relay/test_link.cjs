@@ -579,7 +579,11 @@ async function campaign(){
   assert.equal(a.entries('finish').length,1);
   const [,won,stats]=a.entries('finish')[0];assert(won&&stats.level===level&&stats.kills===g.total);
   const frames=b.entries('frame').length,controls=a.entries('input');
-  assert(frames>100&&Math.abs(controls.length-frames)<=2&&controls.every(([,p])=>p.length===13));
+  // At 60Hz, the 8 press/release pairs before tick 90 each generate
+  // one additional control sample. Held input then settles back at 20Hz.
+  const edges=controls.filter(([,p],i)=>p[6]!== (controls[i-1]?.[1][6]||0)).length;
+  assert.equal(edges,guestSword?18:16);
+  assert(frames>100&&Math.abs(controls.length-frames-8)<=2&&controls.every(([,p])=>p.length===13));
   if(hostSword||guestSword){
    const launches=new Set();
    for(const [,frame] of b.entries('frame'))for(const event of frame.entities.e){
