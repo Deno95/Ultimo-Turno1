@@ -45,7 +45,12 @@
   let active=false,paused=false,level=0,time=0,config=null;
   let exitTime=-1,phaseTime=-1,opened=false;
   let assembly,cabin,officeScreen,pressScreen,studio,gateSign,wrapping,papers;
-  const beacons=[],pennants=[],spots=[];
+  const beacons=[],pennants=[],spots=[],fixtures=[];
+  let papersLost=false;
+  function fixture(mesh,storey,x=mesh.position.x,z=mesh.position.z){
+   mesh.userData.anchoredDecor=true;
+   fixtures.push({mesh,x,y:storey*H,z});
+  }
   const playing=new Set();
 
   function sound(type){
@@ -72,12 +77,15 @@
    const mesh=new T.Mesh(plane,material);
    mesh.name=name;mesh.scale.set(width,height,1);
    mesh.position.set(x,y,z);mesh.rotation.y=angle;
+   // The cabin already moves and disappears with the elevator car.
+   const storey=layers.indexOf(parent);
+   if(storey>=0)fixture(mesh,storey);
    parent.add(mesh);resources.push(material,texture);
    const w=canvas.width,h=canvas.height;
    let key,broadcastBackdrop,content;
    function show(heading,main,tone=ice,icon=-1){
     const next=heading+'|'+main+'|'+tone+'|'+icon;
-    if(next===key)return;
+    if(mesh.userData.detached||next===key)return;
     key=next;
     content=[heading,main,tone,icon];
     if(broadcastBackdrop){
@@ -141,7 +149,8 @@
     }
    }
    ribbon.visible=false;parent.add(ribbon);resources.push(mat);
-   beacons.push({ribbon,max:index});
+   ribbon.userData.anchoredDecor=true;
+   beacons.push({ribbon,max:index,points});
   }
 
   function house(){
@@ -181,6 +190,7 @@
    const rope=new T.MeshBasicMaterial({color:0xb6ac9e});
    const line=new T.Mesh(plane,rope);
    line.position.set(0,H+4.68,-20.84);line.scale.set(4.05,.034,1);
+   fixture(line,1,0,-21);
    layers[1].add(line);resources.push(rope);
    const triangle=new T.BufferGeometry();
    triangle.setAttribute('position',new T.Float32BufferAttribute([-.23,0,0,.23,0,0,0,-.8,0],3));
@@ -190,17 +200,20 @@
     resources.push(material);
     const cloth=new T.InstancedMesh(triangle,material,2);
     cloth.name='Gagliardetti';
+    fixture(cloth,1,0,-21);
     layers[1].add(cloth);pennants.push({cloth,i});
    }
    for(const side of [-1,1]){
     const lamp=new T.MeshBasicMaterial({color:0xffe6be,toneMapped:false});
     const beam=new T.Mesh(plane,lamp);beam.scale.set(1.78,.14,1);
     beam.position.set(1.32*side,H+2.63,-19.05);layers[1].add(beam);
+    fixture(beam,1);
     resources.push(lamp);spots.push(beam);
    }
    const paperStock=new T.MeshBasicMaterial({color:0xd9d3be,side:T.DoubleSide});
    papers=new T.InstancedMesh(plane,paperStock,6);
    papers.name='Documenti sul ponte';
+   papers.userData.anchoredDecor=true;
    papers.visible=false;
    layers[1].add(papers);resources.push(paperStock);
    path(layers[1],Array.from({length:10},(_,i)=>[0,H,14+i]));
@@ -253,7 +266,7 @@
    if(active)stop();
    config=options;active=true;paused=false;level=options.level;
    opened=false;exitTime=phaseTime=-1;time=0;
-   if(wrapping)wrapping.mesh.visible=level===3&&!sectorGate.open;
+   if(wrapping)wrapping.mesh.visible=!wrapping.mesh.userData.detached&&level===3&&!sectorGate.open;
    if(options.mode==='training')return;
    if(level===4)sound('horn');
   }
@@ -314,7 +327,7 @@
     }
     cloth.instanceMatrix.needsUpdate=true;
    }
-   papers.visible=level===5&&!motion?.matches&&!low();
+   papers.visible=!papersLost&&level===5&&!motion?.matches&&!low();
    if(papers.visible){
     // Paper crosses an open section of the bow. At both ends it lies on the deck.
     flagStamp.scale.set(.24,.32,1);
@@ -333,6 +346,43 @@
     for(const spot of spots)spot.material.color.setRGB(brightness,.77*brightness,.53*brightness);
    }
   }
+  function refreshDecor(demolition,projectGround,upperInaccessible){
+   for(const {mesh,x,y,z} of fixtures){
+    if(mesh.userData.detached)continue;
+    const lostTransfer=upperInaccessible&&(mesh===gateSign?.mesh||mesh.name==='Ascensore');
+    if(demolition.ruins||lostTransfer||demolition.gone(x,y,z)){
+     mesh.userData.detached=true;
+     mesh.visible=false;
+    }
+   }
+   if(papers&&!papersLost){
+    // The looping animation is only valid while its entire deck strip exists.
+    papersLost=demolition.ruins;
+    for(let i=0;i<6&&!papersLost;i++)for(let x=-4;x<=4;x+=2){
+     if(demolition.gone(x,H,13+i*.81)){papersLost=true;break}
+    }
+    if(papersLost)papers.visible=false;
+   }
+   // Exit chevrons remain usable after the mission moves to the foundation.
+   for(const {ribbon,points} of beacons){
+    if(!points[0][1])continue;
+    const matrix=new T.Matrix4();
+    let index=0,changed=false;
+    for(const [x,y,z] of points)for(const side of [-1,1]){
+     const py=upperInaccessible||demolition.ruins?0:projectGround({x:x+side*.16,y,z}).y;
+     ribbon.getMatrixAt(index,matrix);
+     if(Math.abs(matrix.elements[13]-py-.038)>.001){
+      matrix.elements[13]=py+.038;ribbon.setMatrixAt(index,matrix);changed=true;
+     }
+     index++;
+    }
+    if(changed){
+     ribbon.instanceMatrix.needsUpdate=true;
+     ribbon.frustumCulled=false;
+     layers[layers.length-1].add(ribbon);
+    }
+   }
+  }
   function pause(){
    paused=true;
    for(const source of playing){source.stop();source.disconnect()}
@@ -341,7 +391,7 @@
   function resume(){paused=false}
   function stop(){pause();active=false;config=null}
   function shipRoll(){return active&&kind==='ship'?shipRollAt(time):0}
-  return {prepare,start,tick,sync,pause,resume,stop,shipRoll};
+  return {prepare,start,tick,sync,pause,resume,stop,shipRoll,refreshDecor};
  }
  host.UTDirection={create,shipRollAt};
 })(typeof window==='undefined'?globalThis:window);

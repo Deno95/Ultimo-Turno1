@@ -3,8 +3,8 @@
 (function(host){
  'use strict';
  // Game and resume protocols have different lifetimes. Negotiate the game
- // first so a 2.0 player sees the familiar version error before loading.
- const VERSION='UT/2.2/7',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
+ // first so an older client cannot enter a map with different collision rules.
+ const VERSION='UT/2.3/8',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
  // Standalone WebViews and tests can establish a link before loading Three.
  const quotas=[12,24,36,42,48,54,60,66,72,72,77,82,86];
  const quota=(level,variant,count)=>host.ArcCombat?.coopQuota?.(level,variant,count)??

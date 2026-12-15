@@ -199,7 +199,8 @@
    const swing=p.sword&&slashProgress>=0,heading=swing?status.slashYaw:aimYaw;
    actor.update(dt,{x:p.x,y:p.y,z:p.z,yaw:swing?heading:p.yaw,vx:p.vx,vz:p.vz,speed:p.speed,moving:p.speed>.035,
     slash:status.slash,slashProgress,flaming:p.hp>0&&status.flaming,skTier:p.skTier,
-    aiming:!p.sword&&p.hp>0&&!r.motion.rolling,aimYaw:heading,aimPitch,aimTarget:p.sword?null:aim,cameraPos:listener,footHeight:foot,
+    aiming:!p.sword&&p.hp>0&&!r.motion.rolling,aimYaw:heading,aimPitch,aimTarget:p.sword?null:aim,cameraPos:listener,
+    airborne:p.vy<0,footHeight:p.vy<0?null:foot,
     reloadProgress:status.reloadProgress,rollProgress:r.motion.rollProgress,rollYaw:p.yaw,dead:p.hp>0?0:1,firing:r.flash});
   }
   function direct(r){
@@ -233,7 +234,7 @@
    // At most one sample of visual anticipation for the local guest. Probe
    // collision from the latest confirmed position and never predict a fall.
    // Neither game rules nor outgoing input can use the estimated location.
-   if(predict&&b.hp>0&&b.speed>.05&&!b.vy&&!world.lift?.riding&&!movement.rolling){
+   if(predict&&b.hp>0&&b.speed>.05&&!b.vy&&(!world.lift?.riding||world.lift.destroyed)&&!movement.rolling){
     const t=Math.min(.05,age-lastPose,.18/b.speed);
     target=world.move(b,b.vx*t,b.vz*t,.28,false);
    }
@@ -304,18 +305,21 @@
    const {i,p,actor,remote}=r;
    if(age-r.lastInput>.28){Object.assign(remote,emptyInput());r.fireEdge=false}
    const m=r.motion=game.movePartner(dt,remote,r.aimYaw,i),lift=world.lift;
-   const riding=lift?.riders?.[i]??(i===1&&lift?.partnerRiding);
+   const riding=lift&&!lift.destroyed&&(lift.riders?.[i]??(i===1&&lift.partnerRiding));
    const next=riding?p:world.move(p,m.vx*dt,m.vz*dt,.28,true);
    p.vx=(next.x-p.x)/dt;p.vz=(next.z-p.z)/dt;p.speed=Math.hypot(p.vx,p.vz);
    p.x=next.x;p.z=next.z;p.yaw=m.rolling?m.rollYaw:r.aimYaw;
    if(m.rolling)p.vx=p.vz=0;
    if(riding){p.y=lift.surface.y1;p.vy=0}
    else{
-    const ground=p.vy<0||next.y>=.5?world.support(p.x,p.z,next.y):null;
+    const ground=p.vy<0||next.y>=.5||world.destructionActive&&next.y>.001?world.support(p.x,p.z,next.y):null;
     if(Number.isFinite(ground)&&(p.vy<0||next.y>ground+.32)){
      p.vy-=18*dt;p.y=next.y+p.vy*dt;
      if(p.y<=ground){p.y=ground;p.vy=0;world.recoverLanding(p)}
-    }else{p.y=next.y;p.vy=0}
+    }else{
+     p.y=world.destructionActive&&Number.isFinite(ground)?Math.min(next.y,ground):next.y;
+     p.vy=0;
+    }
    }
    p.currentFloorIndex=world.floorIndexAt(p.y);
    if(remote.reload){game.reloadPartner(i);remote.reload=false}

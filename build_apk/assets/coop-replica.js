@@ -3,7 +3,7 @@
  * in full. Stationary ragdolls are cached and refreshed on a staggered schedule. */
 (function(host){
   'use strict';
-  const T=host.THREE,VERSION=4,MAX_EVENTS=96,STRIDE=32;
+  const T=host.THREE,VERSION=5,MAX_EVENTS=96,STRIDE=32,PROP_BITS=30;
   const PLAYER=-1000; // Player wounds encode PLAYER minus the authoritative seat.
   const PROP=1,PIN=2,EXTRA=4,ELITE=8,RUNNER=16,BOSS=32,FALL=64,RAG=128,BAAL=256;
   const SHOT=1,WOUND=2,SPEECH=3,HURT=4,LENS=5,RELOAD=6,HIT=7,KILL=8,BURST=9,CAST=10,SPLASH=11,PICKUP=12,CRUMBLE=13;
@@ -81,7 +81,7 @@
       if(e.model.damageLook.missing(parts[i]))cuts|=1<<i;
     }
     const flags=(e.prop?PROP:0)|(e.pinned?PIN:0)|(e.isExtra?EXTRA:0)|(e.isElite?ELITE:0)|
-      (e.isRunner?RUNNER:0)|(e.isBoss?BOSS:0)|(e.falling?FALL:0)|(r?RAG:0)|(e.phase===2?BAAL:0);
+      (e.isRunner?RUNNER:0)|(e.isBoss?BOSS:0)|(e.falling||e.vy<0?FALL:0)|(r?RAG:0)|(e.phase===2?BAAL:0);
     const a=[slot,e.lookIndex,e.id,flags,q(e.hp,10),q(e.maxHp||e.hp,10),q(p.x),q(p.y),q(p.z),
       q(wrapped(e.yaw),1000),q(e.swing)*(e.swingSide?-1:1),q(e.hitTime),q(Math.min(1,(e.deadTime||0)/.69)),
       q(e.mutation),e.rising>0?q(1-e.rising/e.riseDuration):-1,q(e.charge),e.limp==='L'?-1:e.limp==='R'?1:0,cuts];
@@ -108,7 +108,13 @@
     for(const list of [game._propsList,game._npcs,game._corpses]){
       if(list)for(const e of list)if(!e.gibbed)emitRow(c,e,actors,delta);
     }
-    for(const p of world._props||[])if(p.destroyed)broken.push(p.id);
+    // Send the whole prop mask even in a delta. A missed collapse or reconnect
+    // needs no replay of the hundreds of individual furniture and glass hits.
+    for(const p of world._props||[])if(p.destroyed){
+      const i=p.id-1,word=Math.floor(i/PROP_BITS);
+      while(broken.length<=word)broken.push(0);
+      broken[word]|=1<<(i%PROP_BITS);
+    }
     for(const e of game._npcs)if(e.isBoss&&e.hp>0){
       const offset=STRIDE*e.slot,{shots:volley,visuals:cues}=e.encounter;
       for(let i=0;i<volley.length;i++){
@@ -143,10 +149,9 @@
   const list=(a,n)=>Array.isArray(a)&&a.length<=n;
   function valid(frame,last,maxProp,level,total,recipes,seen,projectiles,cues,count){
     if(!frame||frame.v!==VERSION||frame.l!==level||!int(frame.t,last+1,2147483647)||!int(frame.g,0,1)||!int(frame.x,0,1)||
-       !list(frame.a,seen.length)||!list(frame.b,maxProp)||!list(frame.s,projectiles.length)||!list(frame.c,cues.length)||
+       !list(frame.a,seen.length)||!list(frame.b,Math.ceil(maxProp/PROP_BITS))||!list(frame.s,projectiles.length)||!list(frame.c,cues.length)||
        !list(frame.o,count*8)||!list(frame.e,MAX_EVENTS))return false;
     seen.fill(0);
-    let prior=0;
     const elite=host.ArcCombat.hasElite(level);
     for(const a of frame.a){
       if(!Array.isArray(a)||!int(a[0],0,seen.length-1)||seen[a[0]]||!int(a[1],0,7)||
@@ -164,9 +169,9 @@
       for(let j=18;j<a.length;j++)if(!int(a[j],-2000,2000))return false;
       seen[slot]=1;
     }
-    for(const id of frame.b){
-      if(!int(id,prior+1,maxProp))return false;
-      prior=id;
+    for(let i=0;i<frame.b.length;i++){
+      const width=Math.min(PROP_BITS,maxProp-i*PROP_BITS);
+      if(!int(frame.b[i],0,(1<<width)-1))return false;
     }
     let used=0,rivalUsed=0;
     for(const s of frame.s){
@@ -186,7 +191,7 @@
       if(!Array.isArray(s)||s.length!==4||!int(s[0],0,count*8-1))return false;
       for(let i=1;i<4;i++)if(!int(s[i],-12000,12000))return false;
     }
-    prior=0;
+    let prior=0;
     const lastGun=host.ArcCombat.order.length-1;
     for(const a of frame.e){
       if(!Array.isArray(a)||!int(a[0],prior+1,2147483647)||!int(a[1],1,lengths.length-1)||a.length!==lengths[a[1]])return false;
@@ -246,13 +251,14 @@
     }));
     const bosses=slots.slice(total,total+recipes.length),at=new T.Vector3(),normal=new T.Vector3(),dir=new T.Vector3(),end=new T.Vector3();
     const transient=cuts?{p:new T.Vector3(),pose:{footHeight:ground},vx:0,vz:0,hp:0,scale:1}:null;
-    const seenProps=new Uint8Array((world._props?.length||0)+1);
+    const maxProp=world._props?.length||0;
+    const seenProps=new Uint32Array(Math.ceil(maxProp/PROP_BITS)),shattered=[];
+    const distanceToPlayer=b=>(b.center.x-player.x)**2+(b.center.y-player.y)**2+(b.center.z-player.z)**2;
     const exitMaterial=new T.MeshBasicMaterial({color:0x61eed0,transparent:true,opacity:.85,depthWrite:false,side:T.DoubleSide});
     const marker=new T.Group(),ring=new T.Mesh(new T.RingGeometry(.76,.87,32),exitMaterial);
     const arrow=new T.Mesh(new T.ConeGeometry(.19,.42,5),exitMaterial);
     ring.rotation.x=-Math.PI*.5;arrow.rotation.z=Math.PI;arrow.position.y=1.65;
     marker.add(ring,arrow);marker.name='Uscita · ospite';marker.visible=false;group.add(marker);
-    if(world.exit){marker.position.copy(world.exit);marker.position.y+=.055}
     const projectiles=[],cues=[];
     const boltGeo=new T.IcosahedronGeometry(.095,1),boltMat=new T.MeshBasicMaterial({color:0x7cead4});
     const bolts=Array.from({length:swords.length*8},()=>{
@@ -515,7 +521,7 @@
         rows.push(row);
       }
       frame={...frame,a:rows};
-      if(!prepareStage()||!valid(frame,last,seenProps.length-1,level,total,recipes,incoming,projectiles,cues,swords.length)||
+      if(!prepareStage()||!valid(frame,last,maxProp,level,total,recipes,incoming,projectiles,cues,swords.length)||
           !world.validScene(frame.w)||!validFronts(frame.f)||hazards&&!hazards.valid(frame.z))return false;
       wanted.fill(0);
       for(const row of frame.a){
@@ -530,22 +536,37 @@
         if(!swords[owner])return false;
       }
       if(!loot.apply(frame.p))return false;
-      hazards?.apply(frame.z);
       // Split before recycling a missing rig, once even if the event is
       // repeated in a later packet. Other effects replay in event order.
       if(cuts)for(const a of frame.e)if(a[0]>event&&a[1]===CUT&&(a[4]&SPLIT))cut(a,true);
       const previous=last;last=frame.t;positions.length=live.length=0;
       if(fronts)syncFronts(frame.f,previous);
       for(const e of slots)if(e.seen&&!incoming[e.key]){cached[e.key]=null;release(e)}
-      marker.visible=!!(frame.x&&world.exit);
       if(frame.g&&!world.sectorGate.open)world.openSectorGate();
-      for(const id of frame.b){
-        if(seenProps[id])continue;
-        seenProps[id]=1;
-        const b=world.breakProp(id);
-        if(b)fx.propDebris(b.center,b.materialType,b.count,b.origin,b);
-      }
+      // The structural pass sees intact furniture so that it can animate
+      // falling pieces. The mask below also includes independent prop hits.
       world.applyScene(frame.w,fx);
+      hazards?.apply(frame.z);
+      shattered.length=0;
+      for(let word=0;word<frame.b.length;word++){
+        let changed=frame.b[word]&~seenProps[word];
+        seenProps[word]|=changed;
+        while(changed){
+          const bit=31-Math.clz32(changed&-changed);
+          changed&=changed-1;
+          const b=world.breakProp(1+word*PROP_BITS+bit);
+          if(b)shattered.push(b);
+        }
+      }
+      // Remove every collider immediately. For large cascades, fill the fixed
+      // particle pools with nearby shards only, on the updated floor surface.
+      if(shattered.length>8)shattered.sort((a,b)=>distanceToPlayer(a)-distanceToPlayer(b));
+      for(let i=0;i<Math.min(8,shattered.length);i++){
+        const b=shattered[i];fx.propDebris(b.center,b.materialType,b.count,b.origin,b);
+      }
+      // The exit can move down with a lost deck, including on a full resync.
+      marker.visible=!!(frame.x&&world.exit);
+      if(marker.visible){marker.position.copy(world.exit);marker.position.y+=.055}
       for(const row of frame.a){
         const id=row[0],e=slots[id];
         if(cached[id]===row&&e.rag&&e.seen===previous){e.seen=last;e.lost=0;continue}

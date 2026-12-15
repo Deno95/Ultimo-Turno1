@@ -1483,6 +1483,7 @@
   }
   function onLift(){
     const lift=world?.lift;
+    if(lift?.destroyed)return false;
     return session?.mode==='coop'?(lift?.riders?.[session.seat]??(combat?.guest?lift?.partnerRiding:lift?.hostRiding)):lift?.riding;
   }
   function tick(dt) {
@@ -1511,7 +1512,7 @@
       combat.hostStep(dt,yaw,pitch);
     }else world.update(dt,[player,...combat.actors()]);
     const lift=world.lift;
-    const riding=lift&&(session.mode==='coop'?lift.hostRiding:lift.riding);
+    const riding=lift&&!lift.destroyed&&(session.mode==='coop'?lift.hostRiding:lift.riding);
     if(riding&&!cinematic)camera.position.y+=lift.deltaY;
     if(lift&&lift.signal!==lift.playedSignal){lift.playedSignal=lift.signal;cue('lift')}
     const next=riding?player:world.move(player,vx*dt,vz*dt,.28,true);
@@ -1521,14 +1522,17 @@
     player.x=next.x;player.z=next.z;
     if(riding){
       player.y=lift.surface.y1;player.vy=0;
-    }else if(player.vy<0||next.y>=.5){
+    }else if(player.vy<0||next.y>=.5||world.destructionActive&&next.y>.001){
       const groundY=world.support(player.x,player.z,next.y);
       if(Number.isFinite(groundY)&&(player.vy<0||next.y>groundY+.32)){
         player.vy-=18*dt;
         const ny=next.y+player.vy*dt;
         if(ny<=groundY){player.y=groundY;player.vy=0;world.recoverLanding(player);cue('step')}
         else player.y=ny;
-      }else{player.y=next.y;player.vy=0}
+      }else{
+        player.y=world.destructionActive&&Number.isFinite(groundY)?Math.min(next.y,groundY):next.y;
+        player.vy=0;
+      }
     }else{
       player.y=next.y;player.vy=0;
     }
@@ -1581,7 +1585,7 @@
   }
   function updateAtmosphere(dt){
     if(section==='playing')world?.direction?.tick(dt);
-    if(!horror)return;
+    if(!horror){atmosphere?.refreshFixtures?.();return}
     if(world&&world.kind!=='empty'){
       const covered=world.hasCeiling(player),blend=1-Math.exp(-dt*3.2);
       const density=covered?NIGHT.density[world.kind]:world.kind==='ship'?.025:.039;

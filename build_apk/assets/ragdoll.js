@@ -181,8 +181,13 @@
         for(let i=0;i<N;i++){
           if(off[i])continue;const k=i*3,fl=sampleFloor(r,i,pos[k],pos[k+1],pos[k+2])+RADIUS[i];
           if(pos[k+1]<fl){pos[k+1]=fl;r.ground[i]=1}
-          // The ceiling: a body thrown up never reaches the floor above.
-          else if(pos[k+1]>fl+storey){pos[k+1]=fl+storey;if(prev[k+1]<pos[k+1])prev[k+1]=pos[k+1]}
+          // When the support disappears, its old height may exceed the new
+          // ceiling by several storeys. Limit upward movement only, without
+          // snapping a falling body past the numerical safety threshold.
+          else if(pos[k+1]>fl+storey){
+            const cap=world.destructionActive||world.floorRevision?Math.max(fl+storey,r.safe[k+1]):fl+storey;
+            if(pos[k+1]>cap){pos[k+1]=cap;if(prev[k+1]<cap)prev[k+1]=cap}
+          }
         }
       }
       // Walls, furniture and doors, once per step against the last valid position.

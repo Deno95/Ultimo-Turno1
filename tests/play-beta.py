@@ -2,10 +2,12 @@
 
 Installare playwright e Chrome (oppure il Chromium di Playwright).
 Dalla radice del progetto eseguire python tests/play-beta.py [--coop]
+Per il collaudo del crollo impostare UT_VIEW=compact.
 Il bridge di test opzionale instrada soltanto i pacchetti LAN fra le due
 schede. La scena e i risultati provengono dal gioco in esecuzione.
 """
 import argparse
+import base64
 import contextlib
 import json
 import os
@@ -426,6 +428,85 @@ def tablet_play(browser,origin):
         capture(page,f"{DEVICE}-skanderbeg")
 
 
+def ship_collapse(browser, origin):
+    """Fixed test camera. Render the real ship, including both decks, in isolation."""
+    with run_context(browser, origin) as visit:
+        page = visit()
+        frames = page.evaluate("""async () => {
+            const T=THREE, scene=new T.Scene(), camera=new T.PerspectiveCamera(38,16/9,.1,180);
+            camera.position.set(43,32,21);
+            camera.lookAt(0,2,0);
+            const key=new T.DirectionalLight(0xffe6ad,2);
+            key.position.set(5,8,-4);
+            scene.add(new T.HemisphereLight(0xfff0da,0xb5b7aa,1.65),key);
+            const renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+            renderer.setSize(1920,1080);
+            renderer.toneMapping=T.ACESFilmicToneMapping;
+            renderer.toneMappingExposure=1.06;
+            const world=ArcWorld.create('ship',scene), frames=[];
+            const sample=document.createElement('canvas');
+            sample.width=128;sample.height=72;
+            const ctx=sample.getContext('2d',{willReadFrequently:true});
+            let previous=null;
+            function render(name){
+                // The normal player camera culls other storeys while indoors.
+                const layers=scene.getObjectByName('ship').children;
+                for(let i=0;i<world.storeys;i++)layers[i].visible=true;
+                renderer.render(scene,camera);
+                ctx.drawImage(renderer.domElement,0,0,128,72);
+                const pixels=ctx.getImageData(0,0,128,72).data;
+                let changed=0;
+                // Ignore slight differences from the moving water.
+                if(previous)for(let i=0;i<pixels.length;i+=4){
+                    const delta=Math.abs(pixels[i]-previous[i])+Math.abs(pixels[i+1]-previous[i+1])+
+                                Math.abs(pixels[i+2]-previous[i+2]);
+                    if(delta>100)changed++;
+                }
+                if(previous && changed<40)throw Error('Crollo non visibile in '+name);
+                previous=pixels;
+                frames.push({name,changed,png:renderer.domElement.toDataURL('image/png').split(',')[1]});
+            }
+            function step(n){
+                for(let i=0;i<n;i++){
+                    world.update(.04,[]);
+                    world.direction.tick(.04);
+                }
+            }
+            try{
+                const maps=new Set();
+                scene.traverse(o=>{
+                    if(o.material?.map?.isTexture)maps.add(o.material.map);
+                });
+                for(let n=0;n<200 && [...maps].some(m=>!m.image);n++)
+                    await new Promise(resolve=>setTimeout(resolve,25));
+                world.direction.start({mode:'training',level:4});
+                step(1);
+                const deck=()=>world.projectGround({x:-6,y:world.storeyHeight,z:8}).y;
+                if(world.destructionActive || deck()<3)throw Error('Ponte non integro alla partenza');
+                render('17-nave-integra');
+                for(let z=-25;z<=11;z+=4)world.blast({x:9.9,y:1,z},2);
+                step(11);
+                if(!world.destructionActive || world.ruins || deck()<3)
+                    throw Error('Cedimento del fianco o appoggio opposto errato');
+                render('18-nave-cedimento');
+                for(let z=-26;z<=26;z+=4)for(let x=-10;x<=10;x+=4)
+                    world.blast({x,y:1,z},2.5);
+                step(250);
+                if(!world.ruins || Math.abs(deck())>.01)throw Error('Ponte ancora sospeso');
+                render('19-nave-macerie');
+                return frames;
+            }finally{
+                world.dispose();
+                renderer.dispose();
+            }
+        }""")
+        for frame in frames:
+            png = base64.b64decode(frame["png"], validate=True)
+            require(png.startswith(b"\x89PNG") and len(png)>15000, "Cattura del crollo incompleta")
+            (OUTPUT / (frame["name"]+".png")).write_bytes(png)
+            print(frame["name"], "campioni variati", frame["changed"], flush=True)
+
+
 def feature_banner(browser, origin):
     """Render the store title with the same type and artwork as the app."""
     page = browser.new_page(viewport={"width": 1024, "height": 500}, device_scale_factor=1)
@@ -465,6 +546,8 @@ def main():
             if DEVICE != "phone":
                 check_upgrades(browser,origin)
                 tablet_play(browser,origin)
+                if DEVICE == "compact":
+                    ship_collapse(browser, origin)
                 return
             feature_banner(browser, origin)
             first_play(browser, origin)

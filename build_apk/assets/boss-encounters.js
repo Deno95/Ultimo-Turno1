@@ -261,9 +261,15 @@
       const d=Math.hypot(a.x-victim.x,a.z-victim.z);
       return d<=range&&world.clearLine(eye.set(a.x,a.y+.56,a.z),to.set(victim.x,victim.y+.62,victim.z));
     }
+    function unsupported(p){
+      return p.y>.19&&world.destructionActive&&world.support(p.x,p.z,p.y)<p.y-.18;
+    }
     function stepZones(dt){
       for(const f of fields){
         if(f.left<=0)continue;
+        if(unsupported(f.root.position)){
+          f.left=0;f.root.visible=f.halo.visible=false;continue;
+        }
         f.time-=dt;
         if(f.time>0){f.halo.scale.setScalar(f.r*(1+.09*Math.sin(f.time*28)));continue}
         f.left-=dt;f.halo.scale.setScalar(f.r);
@@ -277,6 +283,7 @@
         }
       }
       if(waveTime<0)return;
+      if(unsupported(wave.position)){wave.visible=false;waveTime=-1;return}
       waveTime+=dt;
       const r=.7+waveTime*5.4*speed;
       wave.scale.setScalar(r);
@@ -333,6 +340,11 @@
       const pos=o.root.position;
       o.lived+=dt;
       if(o.waiting){
+        if(unsupported(pos)){
+          o.fallSpeed=(o.fallSpeed||0)+18*dt;
+          pos.y=Math.max(world.support(pos.x,pos.z,pos.y)+.15,pos.y-o.fallSpeed*dt);
+          o.warning.position.y=pos.y-.11;
+        }else o.fallSpeed=0;
         o.fuse-=dt;o.warning.scale.setScalar(1.7+.35*Math.cos(o.fuse*25));
         if(o.fuse<=0)detonate(o,false);
         return;
@@ -357,7 +369,7 @@
       if(o.kind==='pack'){
         const h=world.support(pos.x,pos.z,pos.y);
         if(Number.isFinite(h)&&h<=pos.y+.25)pos.y=h+.15;
-        o.waiting=true;o.fuse=1.65;
+        o.waiting=true;o.fuse=1.65;o.fallSpeed=0;
         o.warning.position.set(pos.x,pos.y-.11,pos.z);o.warning.visible=true;
       }else if(o.range<=.001&&o.kind!=='gas'&&contact>obstacle)hide(o);
       else detonate(o,contact<=obstacle,first);
@@ -448,6 +460,13 @@
       }
       for(const o of shots)if(o.active)stepShot(o,dt);
       stepNotes(dt);stepZones(dt);
+      // Detached effects keep ageing. Reacquire from the new floor after
+      // landing so no warning or cast remains anchored to the missing slab.
+      if(e.vy<0||unsupported(e.p)){
+        telegraph.visible=center.visible=armed=false;
+        dash=lateShots=e.charge=e.swing=0;next=Math.max(next,clock+.9);
+        return;
+      }
       if(dash>0){dashStep(dt);return}
       if(lateShots>0&&clock>=lateAt){
         launch('spark',(lateShots-2)*.04);lateAt+=.165;lateShots--;

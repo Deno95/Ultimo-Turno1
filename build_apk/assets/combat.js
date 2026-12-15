@@ -366,6 +366,19 @@
     g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(indices);
     return g;
   }
+  // An item may lose its support repeatedly on the way down. Only resample
+  // on a topology change. Do not mutate the world's shared spawn locations.
+  function settleItem(world,item,p,dt){
+    if(p.y<=0||!world.floorRevision||!world.projectGround)return;
+    if(item.groundVersion!==world.floorRevision||item.groundY===undefined){
+      item.groundVersion=world.floorRevision;
+      item.groundY=world.projectGround(p).y;
+    }
+    if(item.groundY>=p.y)return;
+    item.fallSpeed=(item.fallSpeed||0)+18*dt;
+    p.y=Math.max(item.groundY,p.y-item.fallSpeed*dt);
+    if(p.y===item.groundY)item.fallSpeed=0;
+  }
   function createPickups(world,group,start,level,collect,siteRandom,lootRandom,groundFoot,credit) {
     const geometries={box:new THREE.BoxGeometry(1,1,1),ring:new THREE.RingGeometry(.24,.29,32)};
     const materials={},items=[];
@@ -393,6 +406,7 @@
       if(slot.value && !credit(slot.value))return;
       cursor=(cursor+1)%cap;
       const floor=groundFoot(p.x,p.z,p.y),roll=lootRandom(),kind=Math.floor(lootRandom()*foods.length);
+      slot.groundY=undefined;slot.fallSpeed=0;
       slot.x=p.x;slot.z=p.z;slot.y=Number.isFinite(floor)&&Math.abs(floor-p.y)<.8?floor:p.y;
       slot.value=value;slot.food=enemy.isElite||roll<.38?foods[kind]:null;
       slot.phase=lootRandom()*Math.PI*2;
@@ -412,10 +426,11 @@
       if(slot.value&&collect('lek',slot,null,slot.value,who))slot.value=0;
       if(slot.food&&collect('health',slot,slot.food,0,who))slot.food=null;
     }
-    function updateDrops(age,player,partner){
+    function updateDrops(dt,age,player,partner){
       for(const batch of batches)batch.count=0;
       for(const slot of slots){
         if(!slot.value&&!slot.food)continue;
+        if(player)settleItem(world,slot,slot,dt);
         takeDrop(slot,player);
         if(partner&&slot.food)for(const peer of partner)if(slot.food)takeDrop(slot,peer);
         if(slot.value)present(batches[foods.length],slot,age,false);
@@ -452,7 +467,7 @@
         }
         block(icon,0,-.19,0,.65,.035,.18,0xed9b33);
       }
-      items.push({index:items.length,kind,food,p,root,icon,phase:siteRandom()*Math.PI*2});
+      items.push({index:items.length,kind,food,p:{...p},root,icon,phase:siteRandom()*Math.PI*2});
     }
     const candidates=(world.spawns||[]).filter(p=>validPoint(p)&&flat(p,start)>3.4)
       .map(p=>({p,rank:siteRandom()})).sort((a,b)=>a.rank-b.rank).map(o=>o.p);
@@ -506,9 +521,10 @@
         }
       },
       update(dt,age,player,partner){
-        updateDrops(age,player,partner);
+        updateDrops(dt,age,player,partner);
         for(let i=items.length-1;i>=0;i--){
           const item=items[i];
+          settleItem(world,item,item.p,dt);item.root.position.y=item.p.y;
           item.icon.position.y=(item.food?.14:.55)+Math.sin(age*2.7+item.phase)*(item.food?.023:.055);
           item.icon.rotation.y=age*(item.food?.44:.78)+item.phase;
           if(take(item,player)||partner?.some(p=>take(item,p))){group.remove(item.root);items.splice(i,1)}
@@ -537,7 +553,7 @@
 
   // Ammo boxes dropped by the fallen: two instanced batches (case + band), a
   // hard cap of 12 and a 35 s lifetime. Emissive only: no scene lights.
-  function createAmmoDrops(group,groundFoot,random) {
+  function createAmmoDrops(world,group,groundFoot,random) {
     const CAP=12,TTL=35,REACH=1.75;
     const caseGeo=new THREE.BoxGeometry(.34,.19,.22),bandGeo=new THREE.BoxGeometry(.355,.05,.235);
     const caseMat=new THREE.MeshStandardMaterial({color:0x355266,emissive:0x539dbe,emissiveIntensity:.34,roughness:.55,metalness:.1});
@@ -552,6 +568,7 @@
     function add(p){
       const item=items.length>=CAP?items.shift():spare.pop();
       const floor=groundFoot(p.x,p.z,p.y);
+      item.groundY=undefined;item.fallSpeed=0;
       item.x=p.x;item.z=p.z;item.y=Number.isFinite(floor)&&Math.abs(floor-p.y)<.8?floor:p.y;item.t=0;item.phase=random()*Math.PI*2;
       items.push(item);return item;
     }
@@ -561,6 +578,7 @@
     function update(dt,age,player,collect,partner){
       for(let i=items.length-1;i>=0;i--){
         const it=items[i];it.t+=dt;
+        if(player)settleItem(world,it,it,dt);
         let gone=it.t>=TTL;
         if(!gone&&player)gone=take(it,player,collect)||partner?.some(p=>take(it,p,collect));
         if(gone){spare.push(it);items.splice(i,1)}
@@ -592,7 +610,7 @@
   function createPickupReplica(world,group,level){
     const seed=pickupSeed(world,level);
     const loot=createPickups(world,group,world.spawn,level,null,seeded(seed+107),seeded(seed+589));
-    const boxes=createAmmoDrops(group);
+    const boxes=createAmmoDrops(world,group);
     let age=0;
     function validRow(r){
       return Array.isArray(r)&&r.length===5&&r.every(Number.isFinite)&&Math.max(Math.abs(r[0]),Math.abs(r[1]),Math.abs(r[2]))<128&&
@@ -697,7 +715,10 @@
     const waveSize=training?5:Math.ceil(total/(level<3?2:level<6?3:4));
     let waveEnd=Math.min(total,waveSize);
     const lift=world.lift;
-    const riding=who=>!!(coop?(lift?.riders?.[squad.indexOf(who)]??(who===partner?lift?.partnerRiding:lift?.hostRiding)):lift?.riding);
+    // After losing the stairs or the lift, preserve every scheduled wave
+    // and boss, but never require a transfer to an unreachable storey.
+    const noTransfer=()=>!!(world.upperInaccessible||world.ruins||lift?.destroyed);
+    const riding=who=>!lift?.destroyed&&!!(coop?(lift?.riders?.[squad.indexOf(who)]??(who===partner?lift?.partnerRiding:lift?.hostRiding)):lift?.riding);
     // Parliament access is determined at load time. No mid-wave sector switch.
     const parliament=world.kind==='parliament',duel=!training&&level===13;
     const quotas=training?[Infinity]:parliament?[total]:lift?[Math.ceil(total*33/100),Math.ceil(total*66/100),total]:[Math.ceil(total/2),total];
@@ -733,7 +754,7 @@
     function spawnLimit(){
       if(age<openingUntil)return 0;
       if(training)return waveEnd;
-      if(lift&&(lift.riding||world.sectorAt(waveAnchor())!==sectors[stage]))return spawned;
+      if(lift&&!noTransfer()&&(lift.riding||world.sectorAt(waveAnchor())!==sectors[stage]))return spawned;
       return Math.min(waveEnd,quotas[stage]);
     }
     function objective(){
@@ -745,7 +766,7 @@
     function openPassage(){
       if(lift)world.unlockLift(stage+1);else world.openSectorGate();
       squads=[];recentSites=[];previousAnchors=null;nextSpawn=.1;
-      banner(lift?objective():'Obiettivo: '+objective());
+      if(!noTransfer())banner(lift?objective():'Obiettivo: '+objective());
       notify();
     }
     // Read the active hero on demand so a switch in pause applies immediately.
@@ -956,7 +977,7 @@
     }
     const lootSeed=pickupSeed(world,level,training);
     const ammoRandom=seeded(lootSeed+239),collectRandom=seeded(lootSeed+1429);
-    const drops=createAmmoDrops(group,groundFoot,seeded(lootSeed+937));
+    const drops=createAmmoDrops(world,group,groundFoot,seeded(lootSeed+937));
     const loot=createPickups(world,group,coop?world.spawn:player,level,(kind,p,food,value,who)=>{
       const gear=byOwner(who);
       if(gear.sword&&kind!=='health'&&kind!=='lek')return false;
@@ -998,17 +1019,17 @@
       const mateMag=other?.magazines[other.activeWeapon];
       const sector=world.sectorAt(player),floor=sectors.indexOf(sector);
       const boss=focusedBoss(),rival=secondBoss(),bossActive=!!boss;
-      const next=stage<quotas.length-1,unlocked=next&&kills>=quotas[stage];
+      const flatMap=noTransfer(),next=stage<quotas.length-1,unlocked=!flatMap&&next&&kills>=quotas[stage];
       const bossHere=bossActive&&(boss.falling?boss.plan.targetFloor===floor:world.sectorAt(boss.p)===sector);
-      const recall=!!lift&&!training&&floor<stage&&!bossHere;
+      const recall=!!lift&&!flatMap&&!training&&floor<stage&&!bossHere;
       const aboard=riding(player),crossing=unlocked||recall||aboard;
       const target=!crossing||aboard?null:lift?world.liftTarget(player):world.sectorGate.targets[0];
       const hint=aboard?'In salita · Piano '+(lift.to+1):
        recall?(lift.floor===floor&&lift.phase==='open'?"Prendi l'Ascensore -> Piano "+(lift.top+1):
         lift.phase==='open'||lift.phase==='locked'?'Richiama l’ascensore':'Ascensore in arrivo'):crossing?objective():'';
-      const zoneName=lift?'Piano '+(floor+1):world.kind==='ship'?(sector==='A'?'Stiva':sector==='B'?'Ponte scoperto':'Scala'):
+      const zoneName=flatMap?'Basamento':lift?'Piano '+(floor+1):world.kind==='ship'?(sector==='A'?'Stiva':sector==='B'?'Ponte scoperto':'Scala'):
        world.kind==='house'?(sector==='A'?'Villa':'Giardino'):parliament?'Parlamento':sector==='B'?'Zona 2':'Zona 1';
-      const waitingMate=coop&&(cleared&&atExit(player)&&!squad.every(atExit)||!!lift?.waitingMate);
+      const waitingMate=coop&&(cleared&&atExit(player)&&!squad.every(atExit)||!flatMap&&!!lift?.waitingMate);
       const mag=magazines[activeWeapon],od=overdriving(gear),endless=od||!finiteGun(activeWeapon)||(activeWeapon==='m249'&&gear.sawActive);
       const ammoTable={};if(!gear.sword)for(const id of available){const m=magazines[id];ammoTable[id]=[m.rounds,m.reserve]}
       return {hp:player.hp,maxHp:player.maxHp,pickupFood,skTier:player.skTier||0,slashYaw:gear.slashYaw,sawActive:gear.sawActive,
@@ -1055,12 +1076,15 @@
     function checkEnd() {
       if(training || finished || bulletCam.active || kills<total || stage<quotas.length-1)return;
       if(arrivalPending){
-        if(!lift?.riding&&!waveAnchor().vy&&age>=retryArrival)enterBoss();
+        if((noTransfer()||!lift?.riding)&&!waveAnchor().vy&&age>=retryArrival)enterBoss();
         return;
       }
       if(focusedBoss())return;
       if(finishAtExit) {
-        if(!cleared){cleared=true;marker.visible=true;notify();emit('exit',exitPoint)}
+        if(!cleared){
+          marker.position.set(exitPoint.x,exitPoint.y+.055,exitPoint.z);
+          cleared=true;marker.visible=true;notify();emit('exit',exitPoint);
+        }
         if(!squad.every(atExit))return;
       }
       if(!finishAtExit&&age<lastFallUntil)return;
@@ -1526,7 +1550,7 @@
     function wake(e,shot){
       if(age<openingUntil||!e.ambush||finished||cleared||lift?.riding)return false;
       const r=e.rag,pos=r?.pos,wall=!!(e.pinned&&r?.pins.length);
-      const p={...e.place};
+      const p=world.destructionActive?world.projectGround(e.place):{...e.place};
       if(!wall&&pos){
         const feet={x:(pos[30]+pos[36])*.5,y:e.p.y,z:(pos[32]+pos[38])*.5};
         if(world.canSpawnAt(feet))Object.assign(p,feet);
@@ -1567,8 +1591,32 @@
     function ambushNear(e,p){
       return p.hp>0&&Math.abs(e.p.y-p.y)<.85&&flat(e.p,p)<AMBUSH_RANGE&&visibleAt(e.p,p,1.08);
     }
+    let topology=world.topologyRevision,recheckUntil=0;
+    function refreshSupports(check){
+      const changed=topology!==world.topologyRevision;
+      if(changed){
+        topology=world.topologyRevision;previousAnchors=null;
+        for(const e of npcs)if(e.hp>0&&!e.falling){e.path.length=0;e.navTimer=0}
+        recheckUntil=age+6;
+      }
+      if(!rags||!changed&&(!check||age>=recheckUntil))return;
+      // The ragdoll solver caps the number of awake bodies. Revisit bodies
+      // put to sleep mid-fall during a large collapse, never raising that cap.
+      for(const e of ragBodies(bodyList)){
+        const r=e.rag;
+        if(changed&&r.floor[0]>0){
+          r.fx.fill(1e9);r.fz.fill(1e9);
+          const h=world.projectGround(e.p).y;
+          if(h<r.floor[0]-.02)r.dropTarget=h;
+        }
+        if(r.dropTarget===undefined||e.pinned)continue;
+        if(r.pos[1]<=r.dropTarget+.55)r.dropTarget=undefined;
+        else if(r.sleeping)r.wake();
+      }
+    }
     function stepProps(dt){
       propClock-=dt;const check=propClock<=0;
+      refreshSupports(check);
       if(check){propClock=.25;refreshBodies()}
       if(!props.length)return;
       const H=world.storeyHeight||3.6;
@@ -1586,6 +1634,7 @@
           if(!h||h.distance>.5){
             for(const pin of e.rag.pins.slice())e.rag.unpin(pin.i);
             hideRebar(e);e.pinned=false;e.rag.where=e.p;
+            e.rag.fx.fill(1e9);e.rag.fz.fill(1e9);
           }
         }
       }
@@ -1606,7 +1655,7 @@
     function mutationEntrance(player){
       if(!world.canSpawnAt||!world.room||!world.floorIndexAt||!world.storeyHeight||player.vy||lift?.riding)return null;
       const sector=world.sectorAt(player);
-      if(!training&&sector!==sectors[stage])return null;
+      if(!training&&!noTransfer()&&sector!==sectors[stage])return null;
       const origin=scratchA.set(player.x,player.y+1.4,player.z);
       const floor=world.floorIndexAt(player.y),y=floor*world.storeyHeight;
       if(Math.abs(y-player.y)>.1)return null;
@@ -1631,7 +1680,7 @@
       return squad.find(p=>p.hp>0&&world.sectorAt(p)===sectors[stage])||squad.find(p=>p.hp>0)||player;
     }
     function pickSpawn(forRelocation) {
-      const player=waveAnchor();
+      const player=waveAnchor(),openArena=noTransfer();
       const reveal=eliteStage&&!forRelocation&&(spawned+1)%10===0;
       if(reveal){
         const entry=mutationEntrance(player);
@@ -1689,7 +1738,7 @@
           const inFront=(p.x-player.x)*Math.sin(player.yaw)+(p.z-player.z)*Math.cos(player.yaw)>d*.25;
           // A visible reinforcement needs room to approach. In the indoor
           // maps this usually means entering behind a real door or corner.
-          if(world.spawnSites && visible&&d<(inFront?12:6.5))continue;
+          if(world.spawnSites&&visible&&d<(openArena?(inFront?7:4.5):inFront?12:6.5))continue;
           if(forRelocation&&visible&&(inFront||d<12))continue;
           // Prefer a safe in-view entrance for a transformation.
           const show=reveal&&visible&&inFront&&Math.abs(p.y-player.y)<1.8&&d<19;
@@ -1789,8 +1838,8 @@
     function animate(e,dt,vx,vz,speed) {
       e.model.update(dt,{...e.p,yaw:e.yaw,speed,vx,vz,moving:speed>.045,
         firing:0,dead:Math.min(1,e.deadTime/.69),swing:e.swing,swingSide:e.swingSide,
-        hit:e.hitTime,impactDir:e.impactDir,impactHeight:e.impactHeight,footHeight:e.falling?null:groundFoot,
-        airborne:e.falling,charge:e.charge,limp:e.limp||null,animRate:e.animRate||1,isBoss:e.isBoss,
+        hit:e.hitTime,impactDir:e.impactDir,impactHeight:e.impactHeight,footHeight:e.falling||e.vy<0?null:groundFoot,
+        airborne:e.falling||e.vy<0,charge:e.charge,limp:e.limp||null,animRate:e.animRate||1,isBoss:e.isBoss,
         isElite:e.isElite,mutation:e.mutation,rise:e.rising>0?1-e.rising/e.riseDuration:undefined,bossPhase:e.phase||0});
     }
     // The global stage selects the encounter.
@@ -1842,6 +1891,16 @@
     }
     function stepBossFall(e,dt){
       const plan=e.plan;
+      // A landing site is reserved before the entrance, but its slab can
+      // fail during the fall. Continue the same trajectory to the next floor.
+      if(world.floorRevision&&world.projectGround&&plan.targetY>0&&plan.revision!==world.floorRevision){
+        plan.revision=world.floorRevision;
+        const h=world.projectGround(e.target).y;
+        if(h<plan.targetY-.01){
+          plan.y=plan.targetY=e.target.y=h;plan.targetFloor=world.floorIndexAt(h);
+          e.ring.position.y=h+.04;
+        }
+      }
       e.fallTime+=dt;
       const y=Math.max(plan.targetY,plan.roofTopY+14-12*e.fallTime*e.fallTime);
       // A long frame can cross several floors. Break each exactly once,
@@ -2293,7 +2352,27 @@
       }
       return e.prey;
     }
+    // Resolve gravity before early returns for claw contact, mutation, rise
+    // and boss charges. A stationary actor must fall too.
+    function dropActor(e,dt){
+      const p=e.p;
+      if(e.vy>=0&&p.y<=.001)return false;
+      const floor=world.support(p.x,p.z,p.y);
+      if(!Number.isFinite(floor))return false;
+      if(e.vy>=0&&p.y<=floor+.32){
+        if(p.y>floor&&world.destructionActive)p.y=floor;
+        return false;
+      }
+      e.vy=(e.vy||0)-18*dt;
+      p.y+=e.vy*dt;e.swing=0;e.path.length=0;e.navTimer=0;
+      if(p.y<=floor){
+        p.y=floor;e.vy=0;e.stuck=0;
+        if(world.destructionActive&&(!world.upperInaccessible||p.y<.01))world.recoverLanding?.(p);
+      }
+      return true;
+    }
     function track(e,dt,player) {
+      if(e.hp>0&&dropActor(e,dt)){animate(e,dt,0,0,0);return}
       const radius=e.radius||.27;
       if(e.hp>0&&e.elite&&!e.isElite){
         e.impulse=0;e.hitTime=Math.max(0,e.hitTime-3*dt);
@@ -2370,13 +2449,6 @@
           if(validPoint(moved))e.p={x:moved.x,y:moved.y,z:moved.z};
         }
       }
-      if(e.vy<0||e.p.y>=.5){
-        const floorY=world.support(e.p.x,e.p.z,e.p.y);
-        if(Number.isFinite(floorY)&&(e.vy<0||e.p.y>floorY+.32)){
-          e.vy=(e.vy||0)-18*dt;e.p.y+=e.vy*dt;
-          if(e.p.y<=floorY){e.p.y=floorY;e.vy=0;e.path=[];e.navTimer=0}
-        }else e.vy=0;
-      }else e.vy=0;
       const vx=(e.p.x-old.x)/dt,vz=(e.p.z-old.z)/dt,v=Math.hypot(vx,vz);
       if(e.swing>0&&e.swing<.66){
         const a=Math.atan2(player.x-e.p.x,player.z-e.p.z)-e.yaw;
@@ -2391,7 +2463,8 @@
         e.stuck=displaced>.24?0:e.stuck+e.progressClock;
         e.progressClock=0;e.lastProgress={...e.p};
         if(e.stuck>3.5 && e.progressClock===0){e.path=[];e.navTimer=0;}
-        const stranded=lift&&!training&&world.sectorAt(e.p)!==sectors[stage]&&world.sectorAt(player)===sectors[stage];
+        const stranded=lift&&!training&&!noTransfer()&&world.sectorAt(e.p)!==sectors[stage]&&world.sectorAt(player)===sectors[stage]||
+          world.destructionActive&&e.stuck>2.5&&Math.abs(e.p.y-player.y)>1.3;
         if(!e.isExtra&&(stranded||e.stuck>9 && (!canSee(scratchA.set(player.x,player.y+1.4,player.z),
           scratchB.set(e.p.x,e.p.y+.9,e.p.z)) || flat(player,e.p)>13))) {
           const rival=e.duel?bosses[1-e.slot]:null;
@@ -2728,6 +2801,7 @@
       emit('swordSwing',{slash:gear.slash,flaming:overdrive>0,partner:gear.slot});
       notify();return true;
     }
+    const strikeFrom=new THREE.Vector3(),strikeDir=new THREE.Vector3();
     function stepSlash(gear,dt){
       const owner=gear.owner;
       if(owner.hp<=0||gear.motion.rolling){
@@ -2740,6 +2814,19 @@
         const w=gear.cast?waves[gear.front+4*hand]:null;
         if(w&&from<release&&to>=release)launchWave(w,gear,(to-release)*gear.duration);
         sweepBlade(gear,from,to,hand,w?w.struck:hand?gear.offhand:gear.struck);
+      }
+      // One scenery impulse per swing, independent of sample rate or blade
+      // count. Resolve contact against the intact surface before breaking it.
+      if(world.structuralStrike&&from<.5&&to>=.5){
+        strikeFrom.set(owner.x,owner.y+1.15,owner.z);
+        strikeDir.set(Math.sin(gear.slashYaw),0,Math.cos(gear.slashYaw));
+        const out=world.structuralStrike(strikeFrom,strikeDir,gear.dual?2.45:2.1,gear.skill>=2?1.5:1);
+        const at=out?.point||strikeFrom;
+        applyWorldBreakFX(out,at);
+        if(out?.count){
+          fx?.debris?.(out,at,.8);
+          emit('crumble',{at:{...at},count:out.count,doors:out.doors,wood:!!out.wood});
+        }
       }
     }
     function sweepBlade(gear,from,to,hand,struck){
@@ -3009,7 +3096,8 @@
       bodyPieces?.update(wdt);cuts?.update(wdt);
       if(finished){rags?.update(wdt);fx?.update(wdt);return}
       if(!bulletCam.active)hazards?.update(dt);
-      if(stage<quotas.length-1&&kills>=quotas[stage]&&(lift?world.activeStage>stage:world.sectorAt(player)==='B'||coop&&partners.some(who=>world.sectorAt(who)==='B'))){
+      if(stage<quotas.length-1&&kills>=quotas[stage]&&
+          (noTransfer()||(lift?world.activeStage>stage:world.sectorAt(player)==='B'||coop&&partners.some(who=>world.sectorAt(who)==='B')))){
         stage++;nextSpawn=Math.min(nextSpawn,.1);notify();
       }
       age+=dt;for(const gear of inventories)gear.shotWait=Math.max(0,gear.shotWait-dt);
@@ -3048,6 +3136,7 @@
         if(finiteGun(activeWeapon)&&overdrive<=0){const m=magazines[activeWeapon];if(m.rounds===0&&!m.until&&m.reserve>0)startReload(activeWeapon,guest)}
       }
       for(const t of targets){
+        settleItem(world,t,t.p,dt);t.root.position.y=t.p.y;
         t.root.rotation.y=Math.atan2(player.x-t.p.x,player.z-t.p.z);
         if(t.cooldown>0){t.cooldown=Math.max(0,t.cooldown-dt);if(t.cooldown===0)t.core.color.setHex(0x88e9ce)}
       }
@@ -3069,6 +3158,7 @@
       healthBars.update(npcs,age);
       rags?.update(wdt);
       if(cleared) {
+        marker.position.set(exitPoint.x,exitPoint.y+.055,exitPoint.z);
         marker.children[1].position.y=1.65+.14*Math.sin(age*3);marker.rotation.y=age*.8;
         if(age-lastNotify>.45)notify();
       }

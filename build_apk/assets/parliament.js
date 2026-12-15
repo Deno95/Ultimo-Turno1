@@ -17,8 +17,9 @@ function presidencyFire(T,cloth,resources){
   const u=clamp((px-left)/step,0,cols),i=Math.min(cols-1,Math.floor(u));
   return depths[i]+slopes[i]*(u-i)*step;
  }
- let slope=0;
+ let slope=0,detached=false;
  function intersect(a,b,limit){
+  if(detached)return limit;
   if(Math.max(a.z,b.z)<z-.086||Math.min(a.z,b.z)>z+.086||
      Math.max(a.y,b.y)<bottom||Math.min(a.y,b.y)>bottom+h||
      Math.max(a.x,b.x)<left||Math.min(a.x,b.x)>left+w)return limit;
@@ -156,6 +157,7 @@ function presidencyFire(T,cloth,resources){
    }`
  });
  const flame=new T.Mesh(geo,flameMat);flame.name='Fuoco della presidenza';
+ flame.userData.anchoredDecor=true;
  flame.position.set(x,bottom-padY+spanY/2,z);flame.rotation.y=Math.PI;
  flame.visible=false;cloth.parent.add(flame);
  resources.push(map,grain,geo,flameMat);
@@ -164,7 +166,7 @@ function presidencyFire(T,cloth,resources){
  const fireOrigin={x,y,z};
  const threshold=25,scale=W/spanX;
  function mark(p,amount,radius){
-  if(!Number.isFinite(p.x+p.y+p.z)||!(amount>0))return;
+  if(detached||!Number.isFinite(p.x+p.y+p.z)||!(amount>0))return;
   if(record)record(p,amount,radius);
   const u=clamp(left+w-p.x,0,w),v=clamp(p.y-bottom,0,h);
   const cx=(u+padX)*scale,cy=(v+padY)*scale;
@@ -205,7 +207,7 @@ function presidencyFire(T,cloth,resources){
  const nearest={x:0,y:0,z:0};
  function blast(c,power,clearLine){
   const reach=2.4*power;
-  if(!(reach>0)||Math.abs(c.z-z)>reach+.086)return;
+  if(detached||!(reach>0)||Math.abs(c.z-z)>reach+.086)return;
   nearest.x=clamp(c.x,left,left+w);nearest.y=clamp(c.y,bottom,bottom+h);
   nearest.z=depth(nearest.x);
   const d=Math.hypot(nearest.x-c.x,nearest.y-c.y,nearest.z-c.z);
@@ -224,7 +226,11 @@ function presidencyFire(T,cloth,resources){
    fireOrigin.z+=(z-fireOrigin.z)*spread;
   }
  }
- return {intersect,normal,hit,blast,update,mark,fireOrigin,record(fn){record=fn},setLow(on){uniforms.uSimple.value=on},
+ function detach(){
+  detached=true;cloth.visible=flame.visible=false;
+  score=0; // Stop positional fire audio too, including on co-op clients.
+ }
+ return {intersect,normal,hit,blast,update,mark,detach,fireOrigin,record(fn){record=fn},setLow(on){uniforms.uSimple.value=on},
   get damage(){return score/100},get holes(){return holes},get burning(){return score>=threshold}};
 }
 
@@ -293,7 +299,7 @@ function boulevard(T,parent,resources,clock){
   t.needsUpdate=true;resources.push(t);return t;
  }
  function mesh(name,g,m){
-  const o=new T.Mesh(g,m);o.name=name;parent.add(o);resources.push(g,m);return o;
+  const o=new T.Mesh(g,m);o.name=name;o.userData.anchoredDecor=true;parent.add(o);resources.push(g,m);return o;
  }
  const {patina,relief,N}=roadTextures||(roadTextures=makeRoadTextures());
  const asphalt=texture(new Uint8Array(patina.buffer),N,N,true);
@@ -590,7 +596,17 @@ function build({T,clock,stage,H,paint,ROOM,STONE,zone,point,location,foodSites,s
   }
   span(cursor,bound,0,height,color);
  }
- let flagMap=null,presidencyFlag=null;
+ let flagMap=null,presidencyFlag=null,banner=null;
+ const hangings=[];
+ function refreshDecor(demolition){
+  for(const cloth of hangings){
+   if(!cloth.visible&&cloth!==banner)continue;
+   const {x,z}=cloth.position;
+   if(!demolition.ruins&&!demolition.gone(x,0,z))continue;
+   cloth.visible=false;
+   if(cloth===banner)presidencyFlag.detach();
+  }
+ }
  function flag(x,y,z,w,angle=PI){
   if(!flagMap&&typeof document!=='undefined'){
    flagMap=new T.TextureLoader().load('ui-media/albanian-flag.webp');
@@ -602,6 +618,7 @@ function build({T,clock,stage,H,paint,ROOM,STONE,zone,point,location,foodSites,s
   geo.computeVertexNormals();
   const mat=new T.MeshBasicMaterial({map:flagMap,color:0xf9e7e5,side:T.DoubleSide});
   const cloth=new T.Mesh(geo,mat);cloth.name='Bandiera della presidenza';
+  cloth.userData.anchoredDecor=true;hangings.push(cloth);
   cloth.position.set(x,y,z);cloth.rotation.y=angle;layers[0].add(cloth);
   resources.push(geo,mat);
   return cloth;
@@ -637,7 +654,8 @@ function build({T,clock,stage,H,paint,ROOM,STONE,zone,point,location,foodSites,s
   for(let i=-12;i<=12;i++)cyl(0,i%2?leather:'#72192a',i*.36,5.60,12.58,.42,8.16,.48);
   trim(0,5.60,12.58,24*.36+.42,8.16,.48);
   for(const x of [-4.6,4.6])column(x,0,12.24,10.05,.64);
-  presidencyFlag=presidencyFire(T,flag(0,6.1,12.17,7.2),resources);
+  banner=flag(0,6.1,12.17,7.2);
+  presidencyFlag=presidencyFire(T,banner,resources);
   sign(0,'KUVENDI',0,3.24,12.10,PI,4.85);
   for(const h of [2.54,9.4,9.65])trimBox(brass,0,h,12.03,9.3,.085,.18,'metal');
   for(const x of [-12.5,-8,8,12.5]){
@@ -928,7 +946,7 @@ function build({T,clock,stage,H,paint,ROOM,STONE,zone,point,location,foodSites,s
  const near=(x,z)=>buckets.get(key(x,z))||empty;
  const spawn={x:0,y:upper,z:-9.40,yaw:0};
  const exit=outside?point(0,0,26.4):wings?point(0,0,15.5):point(0,0,5.38);
- return {spawn,exit,near,seats,presidencyFlag,lensTrim};
+ return {spawn,exit,near,seats,presidencyFlag,lensTrim,refreshDecor};
 }
 host.UTParliament={build};
 })(typeof window==='undefined'?globalThis:window);

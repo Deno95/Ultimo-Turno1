@@ -591,6 +591,7 @@
     mesh.onAfterRender=()=>{pipelineReady=true;if(mesh.count===0)mesh.visible=false;};
     group.add(mesh);
     const active=[],spares=[];
+    let splashRevision=world?.floorRevision;
     for(let i=0;i<limit;i++)spares.push({p:new T.Vector3(),v:new T.Vector3(),axis:new T.Vector3()});
     const hit=new T.Vector3(),n=new T.Vector3(),ray=new T.Vector3(),tangent=new T.Vector3(),side=new T.Vector3();
     const up=new T.Vector3(0,1,0),flatDir=new T.Vector3(),aim=new T.Vector3(),transform=new T.Object3D();
@@ -681,8 +682,14 @@
     }
     function step(dt){
       let count=0;
+      const changed=splashRevision!==world?.floorRevision;
+      splashRevision=world?.floorRevision;
       for(let i=active.length-1;i>=0;i--){
         const d=active[i];d.t+=dt;
+        if(changed&&d.sampled&&d.floor>0&&world?.bloodFloor){
+          const h=world.bloodFloor(d.p.x,d.p.z,d.floor);
+          if(h<d.floor-.025){d.floor=h;d.settled=false;d.v.set(0,0,0)}
+        }
         if(d.t>=d.life){spares.push(d);active.splice(i,1);continue;}
         if(!d.settled){
           const damping=Math.max(0,1-d.drag*dt);
@@ -1467,7 +1474,7 @@
     rubble.instanceMatrix.setUsage(T.DynamicDrawUsage);rubble.setColorAt(0,color.set(1,1,1));group.add(rubble);
     const chunks=[],flatDir=new T.Vector3(),spinEuler=new T.Euler(),spinQ=new T.Quaternion();
     const spareChips=Array.from({length:rubbleCap},()=>({p:new T.Vector3(),v:new T.Vector3(),q:new T.Quaternion(),s:new T.Vector3(),axis:new T.Vector3(),color:new T.Color()}));
-    let rubbleDirty=false;
+    let rubbleDirty=false,rubbleRevision=world?.floorRevision;
     function debris(report,from,force=1){
       if(!report||!report.cells||!report.cells.length)return;
       const big=report.count>30;
@@ -1495,17 +1502,24 @@
     }
     function stepRubble(dt){
       if(!chunks.length&&!rubbleDirty)return;
+      const changed=rubbleRevision!==world?.floorRevision;
+      rubbleRevision=world?.floorRevision;
       let moving=false;
       for(const c of chunks){
-        if(c.rest)continue;moving=true;c.age+=dt;
+        if(c.rest){
+          if(!changed||!world?.bloodFloor||world.bloodFloor(c.p.x,c.p.z,c.floor)>=c.floor-.025)continue;
+          c.rest=false;c.age=c.bounces=0;c.v.set(0,0,0);
+        }
+        moving=true;c.age+=dt;
         c.v.y-=9.6*dt;
         const hx=c.v.x*dt,hz=c.v.z*dt,h=Math.hypot(hx,hz);
         if(h>0){const f=Math.min(1,c.clear/h);c.p.x+=hx*f;c.p.z+=hz*f;c.clear=Math.max(0,c.clear-h);if(f<1){c.v.x*=-.25;c.v.z*=-.25;c.clear=.05}}
         c.p.y+=c.v.y*dt;
         spinQ.setFromAxisAngle(c.axis,c.spin*dt);c.q.premultiply(spinQ);
-        const ground=(world?.footHeight?world.footHeight(c.p.x,c.p.z,c.floor):c.floor)+c.s.y*.5;
+        const base=world?.bloodFloor?.(c.p.x,c.p.z,c.floor)??world?.footHeight?.(c.p.x,c.p.z,c.floor)??c.floor;
+        const ground=base+c.s.y*.5;
         if(c.p.y<=ground&&c.v.y<0){
-          c.p.y=ground;c.bounces++;
+          c.floor=base;c.p.y=ground;c.bounces++;
           if(c.bounces>2||Math.abs(c.v.y)<1.1){c.rest=true;c.v.set(0,0,0);c.q.setFromEuler(spinEuler.set(0,cosmetic()*6,0))}
           else{c.v.y*=-.28;c.v.x*=.45;c.v.z*=.45;c.spin*=.5}
         }
@@ -1753,7 +1767,7 @@
       sites=[];storeyH=world?.storeyHeight||3.6;rngSeed=7+Math.round((world?.lightSites?.length||0)*13);
       for(const L of (world?.lightSites||[]).slice(0,TUBES)){
         // A third of the tubes are faulty: deeper, faster flicker.
-        sites.push({x:L.x,y:L.y,z:L.z,k:L.k,room:L.room,ph:rnd()*40,faulty:rnd()<.34,next:3+rnd()*12,outUntil:0,level:1,popUntil:0});
+        sites.push({source:L,x:L.x,y:L.y,z:L.z,k:L.k,room:L.room,ph:rnd()*40,faulty:rnd()<.34,next:3+rnd()*12,outUntil:0,level:1,popUntil:0});
       }
       if(sites.length){
         tubes=new T.InstancedMesh(tubeGeo,tubeMat,sites.length);tubes.name='Tubi al neon';
@@ -1799,20 +1813,41 @@
     // A few times a second: the LAMPS fixtures nearest the player (own storey first).
     function assign(player){
       const k=storeyOf(player.y);ranked.length=want.length=free.length=0;
-      for(const s of sites){s.rank=(s.x-player.x)**2+(s.z-player.z)**2+(s.k===k?0:400);ranked.push(s)}
+      for(const s of sites){if(s.broken)continue;s.rank=(s.x-player.x)**2+(s.z-player.z)**2+(s.k===k?0:400);ranked.push(s)}
       ranked.sort(byRank);
       for(let i=0;i<activeLamps&&i<ranked.length;i++)want.push(ranked[i]);
       // Keep lamps whose fixture is still wanted; move the others to the missing ones.
       for(const l of lamps){if(!l.light.visible)continue;const target=l.next||l.site,i=target?want.indexOf(target):-1;if(i>=0)want.splice(i,1);else free.push(l)}
       for(const l of free){const s=want.length?want.shift():null;l.next=l.site!==s?s:null}
     }
+    // Tubes are also rendered in daylight. Retire a lost fixture once,
+    // including both slots of any light reassignment in progress.
+    function refreshFixtures(){
+      let changed=false;
+      for(let i=0;i<sites.length;i++){
+        const s=sites[i];
+        if(s.broken||!s.source.destroyed)continue;
+        s.broken=true;s.level=0;s.outUntil=0;changed=true;
+        tubeObj.scale.setScalar(0);tubeObj.updateMatrix();tubes.setMatrixAt(i,tubeObj.matrix);
+      }
+      if(!changed)return;
+      tubes.instanceMatrix.needsUpdate=true;
+      for(const l of lamps){
+        if(l.next?.broken)l.next=null;
+        if(!l.site?.broken)continue;
+        l.site=null;l.light.intensity=l.fade=0;l.cone.visible=false;
+      }
+      assignClock=0;
+    }
     function update(dt,player,muzzle,aim){
+      refreshFixtures();
       if(!horror||!(dt>0))return;
       clock+=dt;const t=clock;
       if((assignClock-=dt)<=0&&player){assignClock=.3;assign(player)}
       const k=player?storeyOf(player.y):0;
       for(let i=0;i<sites.length;i++){
         const s=sites[i];
+        if(s.broken)continue;
         if(t>=s.next&&s.outUntil<=t){
           // Blackout: 0.8-2.8 s, with a shower of sparks from the tube when the player can see it.
           s.outUntil=t+.8+rnd()*2;s.next=s.outUntil+5+rnd()*15;blackouts++;
@@ -1857,7 +1892,7 @@
       if(tubes){scene.remove(tubes);tubes.dispose()}
       tubeGeo.dispose();tubeMat.dispose();sparkGeo.dispose();sparkMat.dispose();sparkMesh.dispose();
     }
-    return {spot,lamps:lamps.map(l=>l.light),setWorld,setHorror,setLowQuality,update,dispose,sparks,
+    return {spot,lamps:lamps.map(l=>l.light),refreshFixtures,setWorld,setHorror,setLowQuality,update,dispose,sparks,
       get stats(){return {lamps:lamps.map(l=>l.site?{room:l.site.room,k:l.site.k,i:+l.light.intensity.toFixed(2)}:null),sites:sites.length,
         blackouts,sparks:sparksAlive,out:sites.filter(s=>s.outUntil>clock).length,spot:+spot.intensity.toFixed(2)}},
       _sites:()=>sites,_force(i){const s=sites[i];if(s){s.next=clock;s.outUntil=0}}};

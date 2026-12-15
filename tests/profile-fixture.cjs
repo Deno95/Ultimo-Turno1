@@ -86,7 +86,7 @@ function gameStore(localStorage = storage(), engine=false, automate=false) {
   vm.createContext(g);
   load(g,['custom-hero','profile']);
   if (engine) {
-    load(g,['three','roster','boss-encounters','worlds','parliament','actor-data','sword-pose','zones','combat'],automate);
+    load(g,['three','roster','boss-encounters','collapse-fx','demolition','worlds','parliament','actor-data','sword-pose','zones','combat'],automate);
     g.ArcActors = {
       create(look) {
         return {archetypeId:look.archetypeId,root:new g.THREE.Group(),dispose(){},update(){},setBossPhase(){},eyePosition:v=>v,eyeHeight:1.55};

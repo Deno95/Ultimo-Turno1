@@ -196,12 +196,12 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   const {b,shut}=pair();
   assert(!b.link.join(addr,code,'edo'));assert(!b.link.join(ip,'123','edo'));assert(!b.calls.length);shut();
  }
- {
+ for(const legacy of ['UT/2.2/7','UT/2.0/5']){
   const {a,b,connect,queue,flush,shut}=pair();
   connect();
   const p=JSON.parse(queue[0][1]);
-  assert.equal(p[2][0],'UT/2.2/7');
-  p[2][0]='UT/2.0/5';queue[0][1]=JSON.stringify(p);
+  assert.equal(p[2][0],'UT/2.3/8');
+  p[2][0]=legacy;queue[0][1]=JSON.stringify(p);
   flush();assert(!b.link.active&&!b.entries('load').length);
   assert.match(b.entries('closed')[0][1],/incompatibili/);
   a.link.leave();a.loaded.resolve();await turn();assert(!a.entries('begin').length);shut();
@@ -426,6 +426,7 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
 // --game exercises a full campaign in one room, including a defeat and retry.
 // --lan switches the bridge. --from=7 --until=9 limits a run to the office.
 // --sword gives the guest Skanderbeg. Add --sword-host for a pair of swords.
+// --ruins destroys each map before the reconnect and finishes on its base.
 // Use real maps, actors, motion, combat, events and partner controls. Skip
 // image loading and screen rendering.
 async function campaign(){
@@ -434,8 +435,9 @@ async function campaign(){
  const T=global.THREE=require(path.join(src,'three.js'));
  T.TextureLoader.prototype.load=()=>new T.Texture();
  const hostSword=process.argv.includes('--sword-host'),guestSword=process.argv.includes('--sword');
+ const ruins=process.argv.includes('--ruins');
  const extra=hostSword||guestSword?['sword-pose','skanderbeg','sword-fx','sword-wave']:[];
- for(const name of ['custom-hero','profile','roster','reload-rig','actor-data','parliament','worlds','arcade-fx','damage-look','zones',
+ for(const name of ['custom-hero','profile','roster','reload-rig','actor-data','parliament','collapse-fx','demolition','worlds','arcade-fx','damage-look','zones',
    'enemy-rigs',...extra,'actors','ragdoll','boss-encounters','combat','coop-replica','coop-game'])
   if(name==='combat'){
    // Drive the fixtures in memory without exposing test hooks in the game bundle.
@@ -493,9 +495,20 @@ async function campaign(){
   const p=a.player,g=a.game;
   const {vx,vz,rollYaw,rolling}=g.movePlayer(dt,input,yaw);
   a.world.update(dt,[p,g.partner,...g.actors()]);g.hostStep(dt,yaw,pitch);
-  const next=a.world.lift?.hostRiding?p:a.world.move(p,vx*dt,vz*dt,.28,true);
+  const riding=a.world.lift?.hostRiding&&!a.world.lift.destroyed;
+  const next=riding?p:a.world.move(p,vx*dt,vz*dt,.28,true);
   p.vx=rolling?0:(next.x-p.x)/dt;p.vz=rolling?0:(next.z-p.z)/dt;
   Object.assign(p,next,{yaw:rolling?rollYaw:yaw,speed:Math.hypot(p.vx,p.vz)});
+  // The host normally receives its gravity in main.js, outside UTCoopGame.
+  // Exercise that path too when the initial parliamentary terrace collapses.
+  if(riding){p.y=a.world.lift.surface.y1;p.vy=0}
+  else if(p.vy<0||next.y>=.5||a.world.destructionActive&&next.y>.001){
+   const ground=a.world.support(p.x,p.z,p.y);
+   if(Number.isFinite(ground)&&(p.vy<0||next.y>ground+.32)){
+    p.vy-=18*dt;p.y+=p.vy*dt;
+    if(p.y<=ground){p.y=ground;p.vy=0;a.world.recoverLanding(p)}
+   }else if(Number.isFinite(ground)&&a.world.destructionActive)p.y=Math.min(next.y,ground);
+  }
   p.currentFloorIndex=a.world.floorIndexAt(p.y);
   if(p.sword&&(input.fire||combo)&&g.canFire())g.fire(p,{x:Math.sin(yaw),y:0,z:Math.cos(yaw)});
   g.update(dt);advance(dt*1000);flush();
@@ -512,6 +525,10 @@ async function campaign(){
   let bossTicks=0,liftTicks=0,exitTicks=0,changed=false;
   const seen=new Set(),bosses=new Set();
   for(let i=0;i<3200&&a.link.playing;i++){
+   if(ruins&&i>=20&&i<54){
+    const x=32-4*((i-20)%17);
+    for(let z=-32;z<=32;z+=4)w.blast(new T.Vector3(x,1,z),3);
+   }
    if(i===90){
     b.link.setPaused(true);flush();assert(a.link.paused&&b.link.paused);
     a.link.setPaused(false);flush();assert(!a.link.paused&&!b.link.paused);
@@ -548,13 +565,13 @@ async function campaign(){
     if(e.hp>0&&!e.isBoss&&(!e.elite||e.isElite))kill(e);
    }
    const lift=w.lift;
-   if(lift?.phase==='open'){
+   if(!ruins&&lift?.phase==='open'){
     const stop=lift.stops[lift.floor];
     if(lift.floor<lift.top){
      Object.assign(a.game.partner,stop.entry);
      if(liftTicks++>=5)Object.assign(a.player,stop.entry);
     }else if(!lift.armed){moveBoth(stop.call);liftTicks=0}
-   }else if(!lift&&w.sectorGate?.open&&!seen.has('crossed')){
+   }else if(!ruins&&!lift&&w.sectorGate?.open&&!seen.has('crossed')){
     moveBoth(w.sectorGate.targets[0]);seen.add('crossed');
    }
    if(g.liveBoss&&!g.liveBoss.falling&&++bossTicks%35===0)kill(g.liveBoss);
@@ -565,8 +582,13 @@ async function campaign(){
   }
   assert(!a.link.playing,'level '+level+' stalled at '+JSON.stringify(g.state()));
   if(prop)assert(b.world._props[prop.id-1].destroyed);
-  if(level<=6)assert(b.world.sectorGate.open);
-  if(w.lift){
+  if(ruins){
+   assert(w.ruins&&b.world.ruins);
+   assert.equal(w.exit.y,0);assert.equal(b.world.exit.y,0);
+   assert.equal(w.sceneFrame()[5],b.world.sceneFrame()[5]);
+   if(w.lift)assert(w.lift.destroyed&&b.world.lift.destroyed);
+  }else if(level<=6)assert(b.world.sectorGate.open);
+  if(w.lift&&!ruins){
    assert(seen.has('waiting'));assert.equal(b.world.activeStage,w.lift.stops.length-1);
   }
   assert.equal(seen.has('elite'),[2,3,5,6,8,9,11,12].includes(level));

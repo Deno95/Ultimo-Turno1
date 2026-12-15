@@ -24,7 +24,7 @@ VARIANTS = {
     'cloud': (BASE_PACKAGE + '.cloud', 'Ultimo Turno Cloud'),
     'coop': (BASE_PACKAGE + '.coop', 'Ultimo Turno Co-op'),
     'online': (BASE_PACKAGE + '.online', 'Ultimo Turno Online'),
-    'beta': (BASE_PACKAGE + '.online.beta221', 'Ultimo Turno 2.2.1 Beta'),
+    'beta': (BASE_PACKAGE + '.online.beta23', 'Ultimo Turno 2.3 Beta'),
 }
 ONLINE_VARIANTS = ('online', 'beta')
 NETWORK_VARIANTS = ('coop', *ONLINE_VARIANTS)

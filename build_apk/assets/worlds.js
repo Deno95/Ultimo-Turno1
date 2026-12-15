@@ -66,6 +66,7 @@ function create(kind,scene,options={}){
  if(!['house','ship','office','empty','parliament'].includes(kind))kind='empty';
  const parliament=kind==='parliament';
  const parliamentStage=parliament?Math.max(1,Math.min(4,Math.trunc(options.stage)||4)):0;
+ let demolition=null;
  let chamber=null,coopPartner=null,replicating=false,roomTelevision=null;
  let crew=[];
  function bindCoopPartner(p,partners){
@@ -89,6 +90,22 @@ function create(kind,scene,options={}){
  const gateParts=[],spawnsB=[],spawnBanks=office?[spawns,spawnsB,[]]:[spawns,spawnsB];
  const clock={value:0};
  let activeSpawns=spawns,buildingGraph=false,lift=null,activeStage=0;
+ let upperInaccessible=false,topologyRevision=0;
+ const verticalRefs=new Set(),verticalSolids=new Set(),verticalInstances=[],verticalMeshes=[];
+ // Capture the complete installation, including signs, landing doors and rails.
+ function verticalAssembly(buildAssembly){
+  const before=solids.length,meshes=layers.map(layer=>layer.children.length);
+  const old=batches.map(group=>new Map(Array.from(group,([key,items])=>[key,items.length])));
+  buildAssembly();
+  for(let i=before;i<solids.length;i++)verticalSolids.add(solids[i]);
+  for(let k=0;k<batches.length;k++){
+   for(const [key,items] of batches[k])for(let index=old[k].get(key)||0;index<items.length;index++){
+    verticalRefs.add(k+'|'+key+'|'+index);
+    verticalInstances.push({k,key,index});
+   }
+   verticalMeshes.push(...layers[k].children.slice(meshes[k]));
+  }
+ }
  const nearbyModels=[];
  const CELL=.085,panels=[],instanced=Array.from({length:count+1},()=>new Map());
  const destructibleProps=[],floorCells=[],coreRegions=[],brokenCoreByStorey=new Uint16Array(count);
@@ -228,7 +245,7 @@ function create(kind,scene,options={}){
   gardenQuality?.(profile);
   chamber?.presidencyFlag.setLow(lowQuality);
   root.traverse(applyQuality);
-  if(serverVapor)serverVapor.visible=!lowQuality;
+  if(serverVapor)serverVapor.visible=!lowQuality&&serverVapor.geometry.drawRange.count!==0;
   // Drawing the opaque sky last lets the depth test reject covered pixels.
   if(nightSky)nightSky.renderOrder=lowQuality?10:-2;
   if(seaMesh){
@@ -493,11 +510,12 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   return s
  }
  function ground(k,x1,x2,z1,z2,col,matType){
-  const y=k*H;surface(x1,x2,z1,z2,y);
+  const y=k*H,walk=surface(x1,x2,z1,z2,y);
   const rawType=matType||(house||ship&&k===2?'teak':bare?'matte':'plaster');
   const floorType=rawType==='grass'||rawType.startsWith('floor_')?rawType:'floor_'+rawType;
   box(k,col,(x1+x2)/2,y-.085,(z1+z2)/2,x2-x1,.17,z2-z1,floorType);
   slabs.push({x1,x2,z1,z2,y1:y-.17,y2:y,k,broken:false});
+  return walk;
  }
  function trimLine(k,x,y,z,w,d,col=trim){return box(k,col,x,y,z,w,.075,d)}
  function point(x,y,z){return{x,y,z}}
@@ -506,7 +524,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   if(prop)indexBloodModel(prop,id,x,y,z,scale,yaw);
   if(!img)return;
   getModel(id).then(source=>{
-   if(disposed||prop?.destroyed)return;
+   if(disposed||prop?.destroyed||demolition?.gone(x,k*H,z))return;
    const m=source.clone(true);m.position.set(x,y,z);m.rotation.y=yaw;m.scale.setScalar(scale);
    m.traverse(c=>{if(c.isMesh){c.castShadow=true;c.receiveShadow=true;if(lowQuality)applyQuality(c)}});
    layers[k].add(m);nearbyModels.push({m,k,x,z});
@@ -826,7 +844,9 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   return !!c&&c.isBroken;
  }
  function isHoleAt(k,x,z){
-  if(k<=0||k>=count||!brokenCoreByStorey[k])return false;
+  if(k<=0||k>=count)return false;
+  if(topologyRevision&&tile(k,x,z)&&demolition.gone(x,k*H,z))return true;
+  if(!brokenCoreByStorey[k])return false;
   const ix=gridX(x),iz=gridZ(z);
   if(ix<0||iz<0||ix>=gridW||iz>=gridD)return false;
   const rId=regionGrid[k][iz*gridW+ix];
@@ -915,11 +935,13 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   return k<0||k>=count||i<0||i>=gridW||j<0||j>=gridD?0:walkableTileMask[k][j*gridW+i];
  }
  function hasCeiling(p){
-  const t=tile(nearestStorey(p.y),p.x,p.z);
+  const k=nearestStorey(p.y),t=tile(k,p.x,p.z);
+  if(topologyRevision&&demolition.gone(p.x,(k+1)*H,p.z))return false;
   return t===ROOM||t===SHAFT||t===PORCH;
  }
  function sectorAt(p){
   if(parliament)return 'A';
+  if(upperInaccessible)return floorBanks[activeStage];
   if(office)return floorBanks[nearestStorey(p.y)];
   if(ship)return p.y>=H-.001?'B':p.y>.10?'corridor':'A';
   if(bare)return p.z<D?'A':p.z<D+8?'corridor':'B';
@@ -964,7 +986,12 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    const packed=ship&&k===1?mask.slice():mask;
    if(packed!==mask)for(let j=gridZ(11);j<gridZ(21);j++)packed.fill(BOW,j*gridW+gridX(-5.5),j*gridW+gridX(5.5));
    rectangles(packed,(code,x1,x2,z1,z2)=>{
-    if(code===SHAFT||code===RAMP)return;
+    if(code===SHAFT||code===RAMP){
+     // The new base is flush with the neighbouring deck. Do not mask the
+     // climbing surface with a second reachable y=0 while stairs still exist.
+     if(!k)ground(0,x1,x2,z1,z2,ship?'#56666c':'#8c959e','metal').underAccess=true;
+     return;
+    }
     const paint=code===LAWN?'#475e32':code===STONE?'#899295':code===PORCH?'#9b6b45':
      house?'#9c674a':ship?(k?'#617888':'#56666c'):bare?'#91978a':['#8c959e','#516776','#8594a1'][k];
     const type=code===LAWN?'grass':bare?'matte':code===STONE?'plaster':house?'teak':ship?'metal':'plaster';
@@ -1007,12 +1034,13 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  function openSectorGate(training=false){
   if(office){if(training){lift.training=true;unlockLift(2)}return;}
   if(sectorGate.open)return;
-  sectorGate.open=true;activeStage=1;
+  sectorGate.open=true;activeStage=1;if(topologyRevision)navVersion++;
   for(const {blocker,parts,lamp} of gateParts){
    blocker.destroyed=true;lamp.material.color.setHex(0x52ffab);
    for(const ref of parts)hideInstance(ref);
   }
-  activeSpawns=training?spawns.concat(spawnsB):spawnsB;
+  activeSpawns=upperInaccessible?availableSpawns():training?spawns.concat(spawnsB):spawnsB;
+  if(upperInaccessible)encounterSites.clear();
  }
  // Merge contiguous mask edges. Only the rear door bridges house and garden.
  function boundaries(k){
@@ -1070,7 +1098,13 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   for(const y of [.27,1.68])box(0,'#574638',along?(a+b)/2:fix,y,along?fix:(a+b)/2,along?len:.12,.13,along?.12:len,'walnut');
   voidOpeningBounds.push(addSolid(along?(a+b)/2:fix,0,along?fix:(a+b)/2,along?len:.16,2,along?.16:len));
  }
- let gardenQuality=null;
+ let gardenQuality=null,gardenCollapse=null,serverCollapse=null;
+ function refreshDecor(demolition){
+  gardenCollapse?.(demolition);
+  serverCollapse?.(demolition);
+  chamber?.refreshDecor(demolition);
+  direction?.refreshDecor(demolition,projectGround,upperInaccessible);
+ }
  function villaGarden(){
   // Foliage has its own seed. Loading an orchard never consumes a spawn,
   // destruction or co-op random number. Only the original trunks block travel.
@@ -1079,6 +1113,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   const trees=[[-11,17],[-6,11],[6,10],[10,17.5],[19.8,-10],[20,3],[19,17],[14,-5]];
   const lamps=[[-3,6.4],[3,6.4],[-9.5,15.7],[13.7,12],[18.7,-2]];
   const orchard=new T.Group();orchard.name='Frutteto';layers[0].add(orchard);
+  orchard.userData.anchoredDecor=true;
   const wood=[],leaves=[],grass=[],horizon=[],shadows=[];
   const base=(name,rows,material)=>{
    const geometry=new T.BufferGeometry(),pos=[],rgb=[],uv=[],indices=[];
@@ -1209,9 +1244,14 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   const crowns=[[.39,.52,.21],[.27,.41,.22],[.48,.5,.18],[.32,.48,.20]];
   const bushes=[[.29,.43,.21],[.45,.49,.2],[.24,.4,.21]];
   const grasses=[[.18,.32,.073],[.16,.29,.098],[.24,.31,.12],[.165,.28,.091]];
-  const extra=[],fine=[];
+  const extra=[],fine=[],plants=[];
+  // Track contiguous spans of each tree and hedge in the existing batches.
+  // The canopy has a separate range for each of the three foliage qualities.
+  function plantStart(x,z){
+   plants.push({x,z,offsets:[wood.length,shadows.length,leaves.length,extra.length,fine.length]});
+  }
   for(const [x,z] of trees){
-   addSolid(x,0,z,.57,3.4,.57);
+   plantStart(x,z);addSolid(x,0,z,.57,3.4,.57);
    const angle=rnd()*tau,scale=.85+.36*rnd(),color=crowns[Math.floor(rnd()*crowns.length)];
    const a=[x,0,z],b=[x+.064*Math.cos(angle),.47,z+.064*Math.sin(angle)];
    const c=[x+.13*rnd()-.065,1.29,z+.125*rnd()-.063],d=[x,1.86+rnd()*.23,z];
@@ -1245,7 +1285,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   for(let j=0;j<28;j++){
    const x=j<17?-12.5+j*1.93:21.25,z=j<17?20.43:-11+(j-17)*2.36;
    const size=.68+.54*rnd(),color=bushes[Math.floor(rnd()*3)];
-   shade(x,z,2.45,2.4);
+   plantStart(x,z);shade(x,z,2.45,2.4);
    for(let i=0;i<22;i++){
     const a=2.4*i,r=rnd()*.75;
     quad(i<10?leaves:i<17?extra:fine,1,x+Math.cos(a)*r,-.025,z+Math.sin(a)*r,
@@ -1280,11 +1320,37 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    fragmentShader:'varying vec2 v;void main(){float a=max(0.,1.-dot(v,v));gl_FragColor=vec4(.002,.003,.001,.54*a*a);}'});
   shadow.forceSinglePass=true;
   resources.push(bark,foliage,backdrop,shadow);
-  base('Cortecce',wood,bark);base('Cipressi',horizon,backdrop);base('Ombre del frutteto',shadows,shadow);
+  const trunks=base('Cortecce',wood,bark),umbra=base('Ombre del frutteto',shadows,shadow);
+  base('Cipressi',horizon,backdrop);
   const canopy=base('Chiome e siepi',leaves.concat(extra,fine),foliage);
   const turf=base('Erba bassa',grass,foliage);
   const sparse=leaves.length*6,medium=sparse+extra.length*6;
+  const end=[wood.length,shadows.length,leaves.length,extra.length,fine.length];
+  const buffers=[trunks,umbra,canopy,canopy,canopy],bases=[0,0,0,sparse,medium];
+  let cleared=false;
+  gardenCollapse=demolition=>{
+   if(cleared)return;
+   if(demolition.ruins){
+    cleared=true;
+    for(const g of [trunks,umbra,canopy,turf])g.setDrawRange(0,0);
+    return;
+   }
+   for(let i=0;i<plants.length;i++){
+    const p=plants[i];
+    if(p.gone||!demolition.gone(p.x,0,p.z))continue;
+    p.gone=true;
+    const stop=plants[i+1]?.offsets||end;
+    for(let j=0;j<buffers.length;j++){
+     const a=bases[j]+p.offsets[j]*6,b=bases[j]+stop[j]*6;
+     if(a===b)continue;
+     // Degenerate triangles keep offsets stable when switching quality.
+     const index=buffers[j].index;
+     index.array.fill(0,a,b);index.needsUpdate=true;
+    }
+   }
+  };
   gardenQuality=profile=>{
+   if(cleared)return;
    const low=profile==='low',high=profile==='high';
    canopy.setDrawRange(0,low?sparse:high?canopy.index.count:medium);
    turf.setDrawRange(0,6*Math.floor(turf.index.count/6*(low?.22:high?1:.56)));
@@ -1383,6 +1449,10 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   for(let k=0;k<2;k++)stairZones.push({k,x1:-8,x2:8,z1:-19,z2:-11,isPerimeterSafe:true});
   for(let i=0;i<steps;i++){
    const w=10/steps,x=x1+(i+.5)*w,y=(i+1)*H/steps;
+   // Walking and camera use the smooth ramp. Surface impacts must land
+   // on a visible tread rather than passing through to the foundation.
+   const tread=addSolid(x,y-.21,zc,w+.004,.21,4);
+   tread.propOnlyRay=tread.rampStep=tread.exact=true;
    box(0,'#556c73',x,y-.105,zc,w+.004,.21,4,'metal');
    box(0,'#efbd52',x-w*.43,y+.004,zc,.075,.012,3.95);
   }
@@ -1402,7 +1472,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    paint(k,-5,5,-17,-13,RAMP);
    boundaries(k);
   }
-  companionway();
+  verticalAssembly(companionway);
   zone(0,'Stiva',-10,10,-26.5,-10);zone(0,'Corridoi di servizio',-10,10,-10,4);
   zone(0,'Sala macchine',-10,10,4,25);
   zone(1,'Prua',-10,10,11,27,false);zone(1,'Ponte scoperto',-10,10,-26.5,11,false);
@@ -1494,12 +1564,15 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  }
  function unlockLift(k){
   if(!lift||k<=lift.top||k>=count)return;
-  lift.top=k;lift.signal++;
+  lift.top=k;
+  if(lift.destroyed){activeStage=k;activeSpawns=availableSpawns();encounterSites.clear();return}
+  lift.signal++;
   if(lift.phase==='locked'||lift.phase==='sealing'){
    lift.time=lift.phase==='sealing'?.34-lift.time:0;lift.phase='opening';
   }
  }
  function liftTarget(p){
+  if(lift.destroyed)return null;
   const k=nearestStorey(p.y),stop=lift.stops[k];
   return lift.floor===k&&lift.phase==='open'?stop.entry:stop.call;
  }
@@ -1582,8 +1655,29 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    const rider=team[i];rider.y=l.surface.y1;rider.vx=rider.vy=rider.vz=rider.speed=0;
   }
  }
+ // Actor/marker fallback after landing on top of a former obstruction.
+ // Search in small rings without snapping anyone onto an upper floor.
+ function clearLanding(p){
+  if(free(p.x,p.y,p.z,R_PLAYER,false))return true;
+  for(let i=1;i<=16;i++)for(let j=0;j<12;j++){
+   const a=j*Math.PI/6,x=p.x+.42*i*Math.cos(a),z=p.z+.42*i*Math.sin(a);
+   const y=sample(x,z,p.y);
+   if(y===undefined||Math.abs(y-p.y)>.03||!free(x,y,z,R_PLAYER,false))continue;
+   p.x=x;p.z=z;return true;
+  }
+  return false;
+ }
  function recoverLanding(p){
-  if(!lift)return;
+  if(topologyRevision){
+   const q=projectGround(p);
+   if(upperInaccessible&&q.y>0&&!activeSpawns.some(a=>Math.abs(a.y-q.y)<.03&&canSpawnAt(a)&&route(q,a).length))q.y=0;
+   if(!clearLanding(q))Object.assign(q,projectGround(spawn));
+   if(q.x!==p.x||q.y!==p.y||q.z!==p.z){
+    p.x=q.x;p.y=q.y;p.z=q.z;p.vx=p.vy=p.vz=p.speed=0;
+    p.currentFloorIndex=nearestStorey(q.y);
+   }
+  }
+  if(!lift||lift.destroyed)return;
   const k=nearestStorey(p.y),call=lift.stops[k].call;
   if(k>=activeStage)return;
   // A hole above a rack or an isolated slab must not trap the player.
@@ -1592,7 +1686,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   p.x=call.x;p.z=call.z;p.vx=p.vz=p.speed=0;
  }
  function serverFarm(){
-  const lights=[],mist=[];
+  const lights=[],mist=[],racks=[];
   for(const x of [-10,-5,0,5,10])for(const z of [-3.6,3.6]){
    const center=z+(x%10===0?1.15:-1.15);
    protect(1,x-.76,x+.76,center-2.58,center+2.58);
@@ -1600,6 +1694,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    for(const s of [-1,1]){
     for(let j=-2;j<=2;j++){
      const rz=center+j;
+     racks.push({x:x+s*.74,z:rz,start:lights.length});
      box(1,'#394651',x+s*.74,H+1.56,rz-.48,.04,2.9,.036,'metal');
      for(let row=0;row<9;row++){
       const ly=H+.37+row*.294;
@@ -1634,6 +1729,34 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
      gl_Position=projectionMatrix*v;}`,
    fragmentShader:`varying float alpha;void main(){gl_FragColor=vec4(.71,.9,1.,alpha*(1.-smoothstep(.07,.5,length(gl_PointCoord-.5))));}`});
   serverVapor=new T.Points(geo,vapor);layers[1].add(serverVapor);resources.push(geo,vapor,ledMat);
+  serverVapor.userData.anchoredDecor=leds.userData.anchoredDecor=true;
+  const points=geo.attributes.position;
+  let liveMist=points.count;
+  serverCollapse=demolition=>{
+   if(demolition.ruins){
+    leds.count=liveMist=0;geo.setDrawRange(0,0);
+    leds.visible=serverVapor.visible=false;
+    return;
+   }
+   for(const rack of racks){
+    if(rack.gone||!demolition.gone(rack.x,H,rack.z))continue;
+    rack.gone=true;
+    for(let i=rack.start;i<rack.start+9;i++)leds.setMatrixAt(i,ZERO);
+    leds.instanceMatrix.needsUpdate=true;
+   }
+   // Compact surviving vapour points without allocating a new geometry.
+   let keep=0;
+   for(let i=0;i<liveMist;i++){
+    const x=points.getX(i),z=points.getZ(i);
+    if(demolition.gone(x,H,z))continue;
+    if(keep!==i)points.setXYZ(keep,x,points.getY(i),z);
+    keep++;
+   }
+   if(keep!==liveMist){
+    liveMist=keep;geo.setDrawRange(0,keep);points.needsUpdate=true;
+    serverVapor.visible=!lowQuality&&keep>0;
+   }
+  };
  }
  function tower(){
   for(let k=0;k<3;k++){
@@ -1663,7 +1786,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    sites(k,k,floorNames[k],[[-11.6,-14],[11,-14],[-8.8,-7],[8.8,-7],[-12,1],[12,1],[-8,7.2],[8,7.2],[-10,14],[10,14],[2,15.4]]);
    for(const s of [-1,1])akAmmoSpawns.push(point(s*3,y,7.3));
   }
-  installLift();
+  verticalAssembly(installLift);
   for(const side of [-1,1]){
    engine(0,side*5,side*2);
    wall(0,'z',side<0?-6:-1,side<0?1:6,side*8.8,'#536675',H-.18,.23,'metal');
@@ -1736,6 +1859,11 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    chamber=host.UTParliament.build({T,clock,stage:parliamentStage,H,paint,ROOM,STONE,zone,point,location,foodSites,
     slabs,stairs,stairZones,akAmmoSpawns,lightSites,registerProp,shape,box,cyl,addSolid,solidBox,wall,
     glass:typeof glassPane==='function'?glassPane:solidBox,sign,plant,surface,layers,resources,solids});
+   // The chamber's tiers occupy disjoint footprints, unlike a multi-storey
+   // building. Supply a permanent foundation only under the raised sections.
+   for(const s of slabs.slice())if(s.y2>0&&s.y2<2){
+    ground(0,s.x1,s.x2,s.z1,s.z2,'#8e8279','plaster').underTier=s.y2;
+   }
    horizon();return;
   }
   if(house)villa();
@@ -1755,23 +1883,173 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    if(sr?.kind==='floor'&&prop.k>=1)sr.cells=floorCells.filter(c=>c.k===sr.k&&sr.x1<c.x2&&sr.x2>c.x1&&sr.z1<c.z2&&sr.z2>c.z1);
   }
  }
+ // Only the foundation is permanent. A structural bay can cut across
+ // several original floor rectangles, or across the middle of a core tile.
+ function slabLevel(s){
+  if(parliament)return s.y2<2?s.y2:H;
+  return Math.round(s.y2/H)*H;
+ }
+ function sliceSlab(s){
+  const {x0,z0,nx,nz,dx,dz}=demolition.grid;
+  const cuts=(lo,hi,origin,n,d)=>{
+   const a=[lo];
+   for(let i=1;i<n;i++){const edge=origin+i*d;if(edge>lo+.00001&&edge<hi-.00001)a.push(edge)}
+   a.push(hi);return a;
+  };
+  const xs=cuts(s.x1,s.x2,x0,nx,dx),zs=cuts(s.z1,s.z2,z0,nz,dz);
+  const parts=[];
+  for(let i=1;i<xs.length;i++)for(let j=1;j<zs.length;j++){
+   parts.push({x1:xs[i-1],x2:xs[i],z1:zs[j-1],z2:zs[j],y1:s.y1,y2:s.y2,k:s.k});
+  }
+  return parts;
+ }
+ function updateSlab(s){
+  if(s.y2<=0||s.evacuated)return;
+  if(demolition.ruins){s.evacuated=true;return}
+  const level=slabLevel(s),pieces=s.bays??=sliceSlab(s);
+  let live=0;
+  for(const piece of pieces){
+   if(!demolition.gone((piece.x1+piece.x2)*.5,level,(piece.z1+piece.z2)*.5))pieces[live++]=piece;
+  }
+  if(live===pieces.length)return;
+  pieces.length=live;
+  if(!live){s.evacuated=true;return}
+  if(!s.coreRegion){s.remaining=pieces;return}
+  // Keep the ordinary tile's break state and ID even when a bay cuts it
+  // in two. In particular a later hit must not resurrect the fallen half.
+  const surviving=[];
+  for(const cell of s.coreRegion.cells){
+   if(cell.isBroken)continue;
+   const box=s.isFloor?cell.fSlab:cell.cSlab;
+   for(const piece of pieces){
+    const x1=Math.max(piece.x1,box.x1),x2=Math.min(piece.x2,box.x2);
+    const z1=Math.max(piece.z1,box.z1),z2=Math.min(piece.z2,box.z2);
+    if(x2-x1>.00001&&z2-z1>.00001)surviving.push({x1,x2,z1,z2,y1:s.y1,y2:s.y2,k:s.k,coreCell:cell.isPerimeterSafe?null:cell});
+   }
+  }
+  s.remaining=surviving;
+ }
+ function lostAccess(){
+  if(demolition.ruins)return true;
+  for(const s of verticalSolids){
+   if(demolition.gone((s.x1+s.x2)*.5,s.y1+.01,(s.z1+s.z2)*.5))return true;
+  }
+  if(ship){
+   for(let x=-5;x<=6.5;x+=.5)if(demolition.gone(x,H,-15))return true;
+  }else if(office){
+   for(let k=0;k<count;k++)for(const z of [carZ,stopZ,-9.65]){
+    if(demolition.gone(0,k*H,z))return true;
+   }
+  }
+  return false;
+ }
+ function dropAccess(){
+  let seed=50120;
+  // Reuse the authored dimensions of the treads, shaft and moving cabin.
+  // Limit each detached section to a single structural span.
+  function drop(x,y,z,w,h,d,color){
+   if(y+h*.5<.025||w*h*d<.12)return;
+   const cols=Math.ceil(w/4),rows=Math.ceil(d/4),kind=h>.65?'wall':'prop';
+   w/=cols;d/=rows;
+   for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){
+    const cx=x+(i-(cols-1)/2)*w,cz=z+(j-(rows-1)/2)*d;
+    demolition.drop({kind,x:cx,y,z:cz,w,h,d,color,material:'metal',seed:++seed,
+     dx:ship?-1:cx>=0?-1:1,dz:ship?0:.35});
+   }
+  }
+  for(const ref of verticalInstances){
+   if(ref.key!=='box:metal'||!visibleInstance(ref))continue;
+   const [matrix,color]=batches[ref.k].get(ref.key)[ref.index],a=matrix.elements;
+   if(Math.abs(a[1])+Math.abs(a[2])+Math.abs(a[4])>.001)continue;
+   drop(a[12],a[13],a[14],Math.abs(a[0]),Math.abs(a[5]),Math.abs(a[10]),color);
+  }
+  if(lift)for(const piece of lift.car.children){
+   const p=piece.position,s=piece.scale;
+   drop(p.x,p.y+lift.car.position.y,p.z,s.x,s.y,s.z,piece.material.color);
+  }
+ }
+ function retireAccess(){
+  upperInaccessible=true;
+  if(lift)lift.surface.broken=true;
+  if(!replicating||!demolition.ruins)dropAccess();
+  for(const o of verticalSolids)o.destroyed=true;
+  for(const ref of verticalInstances)hideInstance(ref);
+  for(const mesh of verticalMeshes)mesh.visible=false;
+  cameraRamps.length=stairs.length=0;
+  if(lift){
+   lift.destroyed=true;
+   lift.phase='locked';lift.deltaY=0;
+   lift.riding=lift.hostRiding=lift.partnerRiding=lift.waitingMate=false;
+   lift.riders=[];lift.seats=[];
+   if(!lift.training)activeStage=Math.max(activeStage,lift.top);
+  }
+  for(const target of sectorGate.targets)target.y=0;
+ }
+ function availableSpawns(){
+  // If a player is still high up when access breaks, retain intact pads
+  // on that floor. Ground waves must still work when everyone lands.
+  const available=spawns.slice();
+  for(let k=1;k<spawnBanks.length;k++)for(const p of spawnBanks[k])if(p.y>0)available.push(p);
+  return available;
+ }
+ function refreshTopology(){
+  topologyRevision++;floorRevision++;navVersion++;
+  for(const s of slabs)updateSlab(s);
+  if((office||ship)&&!upperInaccessible&&lostAccess())retireAccess();
+  if(parliament&&demolition.ruins)stairs.length=0;
+  // A physical breach is usable immediately. Keep the original wave quota
+  // for switching spawn banks, even if the player crosses early.
+  if(!sectorGate.open&&!sectorGate.breached)for(const {blocker,lamp} of gateParts){
+   if(blocker.destroyed||blocker.parts?.length){
+    sectorGate.breached=true;
+    lamp.visible=false;
+   }
+  }
+  // Combat and the co-op HUD hold references to these points. Move them
+  // in place, but renew the spawn array so cached squads see new pads.
+  for(const p of landmarks)if(p.y>0)p.y=projectGround(p).y;
+  for(const p of akAmmoSpawns)if(p.y>0)p.y=projectGround(p).y;
+  spawn.y=projectGround(spawn).y;
+  exit.y=upperInaccessible?0:projectGround(exit).y;
+  clearLanding(exit);
+  activeSpawns=upperInaccessible?availableSpawns():activeSpawns.slice();
+  encounterSites.clear();
+ }
  function isPerimeterSafe(k,x,z){
-  if(!tile(k,x,z))return false;
+  if(!tile(k,x,z)||k&&topologyRevision&&demolition.gone(x,k*H,z))return false;
   const reg=regionGrid[k][gridZ(z)*gridW+gridX(x)];
   return !k||reg<0||!cellAtReg(coreRegions[reg],x,z);
  }
  function onSurface(s,x,z){
   if(s.broken||x<s.x1-.0001||x>s.x2+.0001||z<s.z1-.0001||z>s.z2+.0001)return false;
+  if(s.underAccess)return upperInaccessible;
+  if(s.underTier)return topologyRevision>0&&demolition.gone(x,s.underTier,z);
+  if(s.steps)return !upperInaccessible;
+  if(s===lift?.surface)return !lift.destroyed;
+  if(s.y1>0&&topologyRevision&&demolition.gone(x,s.y1,z))return false;
   return !s.coreRegion||!isRegHoleAt(s.coreRegion,x,z);
  }
  function sy(s,x){return s.y1+(s.y2-s.y1)*Math.max(0,Math.min(1,(x-s.x1)/(s.x2-s.x1)))}
  function treadIndex(s,x){return clamp(Math.ceil((x-s.x1)*s.steps/(s.x2-s.x1)-1e-6),1,s.steps)}
  function stepY(s,i){return s.y1+i*(s.y2-s.y1)/s.steps}
  function sample(x,z,near,stepped=false){
-  let result,dist=Infinity;
+  let result,dist=Infinity,below=-Infinity;
   for(const s of surfacesAt(x,z)){if(!onSurface(s,x,z))continue;const y=sy(s,x),d=Math.abs(near-y);
    if(d<dist){dist=d;result=stepped&&s.steps?stepY(s,treadIndex(s,x)):y}
-  }return result;
+   if(topologyRevision&&y<=near+.32&&y>below)below=stepped&&s.steps?stepY(s,treadIndex(s,x)):y;
+  }
+  // An actor falling through the middle floor must not snap back to the
+  // underside of the top floor simply because it is nearer than the ground.
+  return below!==-Infinity&&result>near+.32?below:result;
+ }
+ function projectGround(p){
+  let y=-Infinity;
+  for(const s of surfacesAt(p.x,p.z)){
+   if(!onSurface(s,p.x,p.z))continue;
+   const h=sy(s,p.x);
+   if(h<=p.y+.32&&h>y)y=h;
+  }
+  return point(p.x,y===-Infinity?(topologyRevision?0:p.y):y,p.z);
  }
  function support(x,z,y=0){return sample(x,z,y)??y}
  function footHeight(x,z,y=0){return sample(x,z,y,true)??y}
@@ -1818,17 +2096,17 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  }
  function free(x,y,z,r,ignoreDoors,allowDrop=false,height=1.66){
   const storey=nearestStorey(y);
-  const checkHole=allowDrop&&brokenCoreByStorey[storey]>0;
+  const checkHole=allowDrop&&(brokenCoreByStorey[storey]>0||topologyRevision>0);
   for(const [dx,dz] of [[r,0],[-r,0],[0,r],[0,-r]]){
    const el=sample(x+dx,z+dz,y);
-   if(el===undefined||(Math.abs(el-y)>Math.max(.37,r*1.22)&&!(checkHole&&el<y-.32&&isHoleAt(storey,x+dx,z+dz))))return false;
+   if(el===undefined||(Math.abs(el-y)>Math.max(.37,r*1.22)&&!(checkHole&&el<y-.32&&(topologyRevision||isHoleAt(storey,x+dx,z+dz)))))return false;
   }
   return freeSolidsAndDoors(x,y,z,r,ignoreDoors,height);
  }
  function step(p,dx,dz,r,ignoreDoors,allowDrop=false,height=1.66){
   const x=p.x+dx,z=p.z+dz,y=sample(x,z,p.y);
   if(y!==undefined&&Math.abs(y-p.y)<=.32&&free(x,y,z,r,ignoreDoors,allowDrop,height))return point(x,y,z);
-  if(allowDrop&&y<p.y-.32&&isHoleAt(nearestStorey(p.y),x,z)&&freeSolidsAndDoors(x,p.y,z,r,ignoreDoors,height))return point(x,p.y,z);
+  if(allowDrop&&y<p.y-.32&&(topologyRevision||isHoleAt(nearestStorey(p.y),x,z))&&freeSolidsAndDoors(x,p.y,z,r,ignoreDoors,height))return point(x,p.y,z);
   return null;
  }
  function move(p,dx,dz,r=.30,allowDrop=false,height=1.66){
@@ -1883,14 +2161,15 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  }
  function update(dt,actors){
   clock.value+=dt;
+  demolition?.update(dt,replicating);
   chamber?.presidencyFlag.update(dt);
   const feet=actors||noSurfaces;
   const primary=feet[0];
   if(primary){
-   if(lift&&!replicating)updateLift(dt,primary);
+   if(lift&&!lift.destroyed&&!replicating)updateLift(dt,primary);
    currentFloor.value=nearestStorey(primary.y);
    const cf=currentFloor.value;
-   for(let k=0;k<count;k++)layers[k].visible=k===cf||
+   for(let k=0;k<count;k++)layers[k].visible=topologyRevision>0||k===cf||
     (ship&&primary.z< -9&&primary.z> -21)||
     (lift?.riding&&Math.abs(k*H-primary.y)<H+.22)||
     (k===cf-1&&brokenCoreByStorey[cf]>0)||
@@ -1934,48 +2213,55 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   return point((p.x-leaf.px)*c-(p.z-leaf.pz)*s,p.y,(p.x-leaf.px)*s+(p.z-leaf.pz)*c);
  }
  const leafBox=(d)=>({x1:0,x2:d.wide-.023,y1:d.y,y2:d.y+2.34,z1:-.045,z2:.045});
+ // Split panel and rigid-body bounds may leave an empty centre. Keep the
+ // winning face normal from the closest remaining fragment, not its parent.
+ function solidEntry(a,b,box,limit){
+  if(!box.parts)return boxEntry(a,b,box);
+  if(!box.parts.length||boxEntry(a,b,box)>=limit)return 1;
+  let axis=-1,side=0,best=limit;
+  for(const piece of box.parts){
+   const t=boxEntry(a,b,piece);
+   if(t<best){best=t;axis=entryAxis;side=entrySide}
+  }
+  entryAxis=axis;entrySide=side;return best;
+ }
+ let slabFace=null;
+ // Share one narrow-phase test between normal rays and the local decal grid.
+ function slabEntry(a,b,s,limit){
+  if(s.broken||s.evacuated)return 1;
+  const t=boxEntry(a,b,s);
+  if(t>=limit)return 1;
+  const reg=s.coreRegion;
+  if(!s.remaining&&!reg?.brokenCount){slabFace=s;return t}
+  let axis=-1,side=0,best=limit;
+  const entries=s.remaining||reg.cells;
+  for(const cell of entries){
+   if(cell.isBroken||cell.coreCell?.isBroken)continue;
+   const face=s.remaining?cell:s.isFloor?cell.fSlab:cell.cSlab;
+   const f=boxEntry(a,b,face);
+   if(f<best){best=f;axis=entryAxis;side=entrySide;slabFace=face}
+  }
+  entryAxis=axis;entrySide=side;return best;
+ }
  function firstSurface(a,b,any=false,record=false,ignoreProps=false){
   let nearest=1,t;
   if(record)lastHit=null;
   for(const slab of slabs){
-   if(slab.broken)continue;
-   const reg=slab.coreRegion;
-   if(reg&&reg.brokenCount){
-    if(boxEntry(a,b,slab)>=nearest)continue;
-    for(const cell of reg.cells){
-     if(cell.isBroken)continue;
-     const boxSlab=slab.isFloor?cell.fSlab:cell.cSlab;
-     t=boxEntry(a,b,boxSlab);
-     if(t<nearest){nearest=t;if(record)lastHit={kind:'slab',solid:boxSlab,coreCell:cell.isPerimeterSafe?null:cell,axis:entryAxis,side:entrySide}}
-    }
-    if(any&&nearest<1)return nearest;
-    continue;
+   t=slabEntry(a,b,slab,nearest);
+   if(t>=nearest)continue;
+   nearest=t;
+   if(record){
+    const coreCell=slabFace.coreCell||cellAtReg(slab.coreRegion,a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t);
+    lastHit={kind:'slab',solid:slabFace,coreCell,axis:entryAxis,side:entrySide};
    }
-   t=boxEntry(a,b,slab);
-   if(t<nearest){
-    nearest=t;
-    if(record){
-     let coreCell=slab.coreCell||null;
-     if(!coreCell&&reg){
-      const hx=a.x+(b.x-a.x)*t,hz=a.z+(b.z-a.z)*t;
-      coreCell=cellAtReg(reg,hx,hz);
-     }
-     lastHit={kind:'slab',solid:slab,coreCell,axis:entryAxis,side:entrySide};
-    }
-   }
-   if(any&&nearest<1)return nearest;
+   if(any)return nearest;
   }
   for(const bound of solids){
-   if(bound.destroyed||(bound.propOnlyRay&&any)||(ignoreProps&&bound.prop))continue;
-   if(bound.parts){
-    if(!bound.parts.length||boxEntry(a,b,bound)>=nearest)continue;
-    for(const part of bound.parts){t=boxEntry(a,b,part);if(t<nearest){nearest=t;if(record)lastHit={kind:'panel',solid:bound,axis:entryAxis,side:entrySide}}}
-   }else{
-    t=boxEntry(a,b,bound);
-    if(t<nearest){
-     nearest=t;
-     if(record)lastHit={kind:bound.prop?'prop':bound.panel?'panel':'solid',prop:bound.prop||null,solid:bound,axis:entryAxis,side:entrySide};
-    }
+   if(bound.destroyed||(bound.propOnlyRay&&any&&!bound.rampStep)||(ignoreProps&&bound.prop))continue;
+   t=solidEntry(a,b,bound,nearest);
+   if(t<nearest){
+    nearest=t;
+    if(record)lastHit={kind:bound.prop?'prop':bound.panel?'panel':'solid',prop:bound.prop||null,solid:bound,axis:entryAxis,side:entrySide};
    }
    if(any&&nearest<1)return nearest;
   }
@@ -2056,19 +2342,23 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
       }
       continue;
      }
-     const box=item.box;
+     let box=item.box;
      if(box.destroyed||box.broken||box.prop?.destroyed)continue;
      let t;
-     if(box.local){
+     if(item.slab){
+      t=slabEntry(a,b,box,nearest);
+      if(t>=nearest)continue;
+      box=slabFace;
+     }else if(box.local){
       const c=box.c,s=box.s;
       leafA.x=(a.x-box.x)*c-(a.z-box.z)*s;leafA.z=(a.x-box.x)*s+(a.z-box.z)*c;leafA.y=a.y;
       leafB.x=leafA.x+dx*c-dz*s;leafB.z=leafA.z+dx*s+dz*c;leafB.y=b.y;
       t=boxEntry(leafA,leafB,box);
-     }else t=boxEntry(a,b,box);
+     }else t=solidEntry(a,b,box,nearest);
      if(t>=nearest)continue;
      const hx=a.x+dx*t,hz=a.z+dz*t,P=box.panel;
      if(P?.lost&&!P.alive[cellAt(P,(P.along?hx:hz)-P.a,a.y+dy*t-P.y0)])continue;
-     const core=box.coreRegion?cellAtReg(box.coreRegion,hx,hz):null;
+     const core=box.coreCell||cellAtReg(box.coreRegion,hx,hz);
      if(core?.isBroken)continue;
      nearest=t;axis=entryAxis;side=entrySide;
      bloodHit.kind=item.slab?'slab':P?'panel':'solid';bloodHit.solid=box;bloodHit.coreCell=core;
@@ -2139,7 +2429,12 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    sweep(a.x,a.y,a.z,dx,dy,dz,o.x1,o.x2,o.y1,o.y2,o.z1,o.z2);
   }
   for(const slab of slabs){
-   if(slab.broken)continue;
+   if(slab.broken||slab.evacuated)continue;
+   if(slab.remaining){
+    if(minX>slab.x2||maxX<slab.x1||minY>slab.y2||maxY<slab.y1||minZ>slab.z2||maxZ<slab.z1)continue;
+    for(const face of slab.remaining)if(!face.coreCell?.isBroken)bound(face);
+    continue;
+   }
    const reg=slab.coreRegion;
    if(reg&&reg.brokenCount){
     if(minX>slab.x2||maxX<slab.x1||minY>slab.y2||maxY<slab.y1||minZ>slab.z2||maxZ<slab.z1)continue;
@@ -2152,7 +2447,10 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    if(minX>solid.x2||maxX<solid.x1||minY>solid.y2||maxY<solid.y1||minZ>solid.z2||maxZ<solid.z1)continue;
    for(const part of solid.parts)bound(part);
   }
-  if(chamber)for(const trim of chamber.lensTrim)bound(trim);
+  if(chamber)for(const trim of chamber.lensTrim){
+   if(topologyRevision&&demolition.gone((trim.x1+trim.x2)*.5,(trim.y1+trim.y2)*.5,(trim.z1+trim.z2)*.5))continue;
+   bound(trim);
+  }
   for(const ramp of cameraRamps){
    if(minX>ramp.end+.002||maxX<ramp.start-.002||minZ>ramp.z2||maxZ<ramp.z1||
       minY>ramp.y+H+ramp.top+r/ramp.normalY||maxY<ramp.y+ramp.bottom-r/ramp.normalY)continue;
@@ -2174,6 +2472,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  }
  function room(p){
   const k=nearestStorey(p.y);
+  if(upperInaccessible&&k===0)return ship?'Basamento della nave':'Basamento della Compagnia';
   if(ship&&tile(k,p.x,p.z)===RAMP)return 'Scala del ponte';
   if(lift?.riding)return 'Ascensore';
   const z=zones.find(z=>z.k===k&&p.x>=z.x1&&p.x<=z.x2&&p.z>=z.z1&&p.z<=z.z2);
@@ -2204,7 +2503,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   });
  }
  function canSpawnAt(p){
-  if(office&&Math.abs(p.x)<2.6&&p.z< -8)return false;
+  if(office&&!upperInaccessible&&Math.abs(p.x)<2.6&&p.z< -8)return false;
   const y=sample(p.x,p.z,p.y);
   return y!==undefined&&Math.abs(y-p.y)<.025&&free(p.x,p.y,p.z,.34,false);
  }
@@ -2216,7 +2515,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  // Freeze a landing column once, before the fall. Score positions on the
  // existing half-metre grid, favouring a visible, clear approach in front.
  function planBossDrop(p,radius,height,avoid=null){
-  const targetFloor=parliament?0:p.currentFloorIndex??nearestStorey(p.y);
+  const targetFloor=parliament?0:topologyRevision?nearestStorey(p.y):p.currentFloorIndex??nearestStorey(p.y);
   let targetY=targetFloor*H;
   const from=point(p.x,p.y+1.42,p.z),to=point(0,targetY+1.5,0);
   const sx=Math.sin(p.yaw||0),sz=Math.cos(p.yaw||0);
@@ -2227,11 +2526,11 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    if(avoid&&(x-avoid.x)**2+(z-avoid.z)**2<16)return;
    if(parliament)targetY=sample(x,z,p.y);
    const kind=tile(targetFloor,x,z);
-   if(!kind||kind===SHAFT||kind===RAMP||targetY===undefined||sample(x,z,targetY)!==targetY)return;
-   if(office&&Math.abs(x)<2.65&&z< -8)return;
+   if(!kind||(!upperInaccessible&&(kind===SHAFT||kind===RAMP))||targetY===undefined||sample(x,z,targetY)!==targetY)return;
+   if(office&&!upperInaccessible&&Math.abs(x)<2.65&&z< -8)return;
    let score=0;
    for(let f=targetFloor+1;f<count;f++){
-    if(!tile(f,x,z))continue;
+    if(!tile(f,x,z)||topologyRevision&&demolition.gone(x,f*H,z))continue;
     const cell=coreAt(f,x,z);
     if(!cell)return;
     score+=cell.isBroken?5:12;
@@ -2263,7 +2562,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   return chosen;
  }
  function breachBossFloor(plan,k){
-  if(k<=plan.targetFloor||k>=count)return null;
+  if(k<=plan.targetFloor||k>=count||topologyRevision&&demolition.gone(plan.x,k*H,plan.z))return null;
   const {x,z}=plan,center=coreAt(k,x,z);
   if(!center)return null;
   const reg=center.region,out=blank(),radius=1.12;
@@ -2288,6 +2587,17 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    if(y===undefined||Math.abs(y-last)>.37||!free(x,y,z,r,true))return false;last=y}
   return Math.abs(last-b.y)<.22;
  }
+ // Cache dormant nodes below stairs and inside solid props too. A collapse
+ // invalidates the epoch in O(1); recheck only visited nodes/edges on demand.
+ let navVersion=1;
+ function navigable(node){
+  if(node.revision!==navVersion){
+   node.revision=navVersion;
+   const h=sample(node.x,node.z,node.y);
+   node.disabled=h===undefined||Math.abs(node.y-h)>.04||!free(node.x,node.y,node.z,.33,true);
+  }
+  return !node.disabled;
+ }
  function makeGraph(){
   if(navReady)return;
   // Cache the open geometry. A closed gate filters links during the search.
@@ -2296,21 +2606,24 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   for(let ix=minx;ix<=maxx;ix++)for(let iz=minz;iz<=maxz;iz++){
    const z=iz*stride;
    const x=ix*stride;
-   // Do not cache isolated nodes inside the parked car behind sealed doors.
-   if(office&&tile(0,x,z)===SHAFT)continue;
+   // The moving cabin is not a permanent navigation node.
    const bucket=surfacesAt(x,z);if(!bucket.length)continue;
    const ys=[];
-   for(const s of bucket){if(!onSurface(s,x,z))continue;const y=sy(s,x);
-    if(ys.some(v=>Math.abs(v-y)<.05)||!free(x,y,z,.33,true))continue;
-    ys.push(y);const id=graph.length,node={x,y,z,ix,iz,id,disabled:false,links:[]};graph.push(node);
+   for(const s of bucket){
+    if(s===lift?.surface||x<s.x1-.0001||x>s.x2+.0001||z<s.z1-.0001||z>s.z2+.0001)continue;
+    const y=sy(s,x);
+    if(ys.some(v=>Math.abs(v-y)<.04))continue;
+    const disabled=!onSurface(s,x,z)||!free(x,y,z,.33,true);
+    ys.push(y);const id=graph.length,node={x,y,z,ix,iz,id,disabled,revision:navVersion,links:[]};graph.push(node);
     const k=key(ix,iz);if(!columns.has(k))columns.set(k,[]);columns.get(k).push(node);
    }
   }
   for(const g of graph)for(const [dx,dz] of [[1,0],[0,1],[1,1],[1,-1]]){
    for(const b of columns.get(key(g.ix+dx,g.iz+dz))||[]){
-    if(Math.abs(g.y-b.y)>1.05||!direct(g,b,.33))continue;
+    if(Math.abs(g.y-b.y)>1.05)continue;
+    const stamp=!g.disabled&&!b.disabled&&direct(g,b,.33)?navVersion:-navVersion;
     const cost=Math.hypot(g.x-b.x,g.y-b.y,g.z-b.z);
-    g.links.push([b.id,cost]);b.links.push([g.id,cost]);
+    g.links.push([b.id,cost,stamp]);b.links.push([g.id,cost,stamp]);
    }
   }
   const gn=Math.max(1,graph.length);
@@ -2329,7 +2642,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    for(let x=-radius;x<=radius;x++)for(let z=-radius;z<=radius;z++){
     if(radius>1&&Math.max(Math.abs(x),Math.abs(z))!==radius)continue;
     for(const n of columns.get(key(x+ix,z+iz))||[]){
-     if(n.disabled)continue;
+     if(!navigable(n))continue;
      const d=distance(n,p);
      if(d<best&&Math.abs(n.y-p.y)<1.45&&direct(p,n,.27)){best=d;nearest=n}
     }
@@ -2337,7 +2650,8 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   }return null;
  }
  function route(from,to,radius=.32){
-  const closed=!office&&!sectorGate.open;
+  if((office||upperInaccessible)&&Math.abs(to.y-from.y)>.37)return [];
+  const closed=!office&&!sectorGate.open&&!sectorGate.breached&&!upperInaccessible;
   if(closed&&sectorAt(from)!==sectorAt(to))return [];
   if(direct(from,to,radius))return [point(to.x,to.y,to.z)];
   makeGraph();const first=nearest(from),last=nearest(to);if(!first||!last)return [];
@@ -2369,9 +2683,10 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    const links=graph[id].links;
    for(let li=0;li<links.length;li++){
     const j=links[li][0],gap=links[li][1],nb=graph[j];
-    if(nb.disabled||!(gap>=0)||(closed&&sectorAt(graph[id])!==sectorAt(nb)))continue;
     const next=cost+gap;
-    if(!Number.isFinite(next)||next+.00001>=astarDist[j])continue;
+    if(next+.00001>=astarDist[j]||!navigable(nb)||(closed&&sectorAt(graph[id])!==sectorAt(nb)))continue;
+    if(Math.abs(links[li][2])!==navVersion)links[li][2]=direct(graph[id],nb,.33)?navVersion:-navVersion;
+    if(links[li][2]<0)continue;
     astarDist[j]=next;astarParent[j]=id;
     hPush(next+distance(nb,last),j,next);
    }
@@ -2396,7 +2711,19 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  const markMats={},decal=new T.Object3D(),zAxis=new T.Vector3(0,0,1),nTmp=new T.Vector3(),tint=new T.Color(),white=new T.Color(1,1,1),soot=new T.Color(.13,.11,.095);
  let markSeed=73211;
  function markRandom(){return (markSeed=markSeed*16807%2147483647)/2147483647}
- function hideInstance(ref){const m=ref&&instanced[ref.k]?.get(ref.key);if(m){m.setMatrixAt(ref.index,ZERO);m.instanceMatrix.needsUpdate=true}}
+ function hideSingle(ref){
+  const m=ref&&instanced[ref.k]?.get(ref.key);
+  if(m){m.setMatrixAt(ref.index,ZERO);m.instanceMatrix.needsUpdate=true}
+ }
+ function hideInstance(ref){
+  hideSingle(ref);
+  const extra=ref&&demolition?.children(ref);
+  if(extra)for(const child of extra)hideSingle(child);
+ }
+ function visibleInstance(ref){
+  const a=instanced[ref.k].get(ref.key).instanceMatrix.array,i=ref.index*16;
+  return !!(a[i]||a[i+1]||a[i+2]);
+ }
  function markTexture(kind){
   const cv=document.createElement('canvas');cv.width=cv.height=128;const g=cv.getContext('2d'),c=64,R=markRandom;
   const blob=(x,y,r,col)=>{g.fillStyle=col;g.beginPath();g.arc(x,y,r,0,Math.PI*2);g.fill()};
@@ -2813,6 +3140,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    const u1=P.a+c*P.cw,u2=P.a+(c+w)*P.cw,y1=P.y0+r*P.ch,y2=P.y0+(r+h)*P.ch;
    return P.along?{x1:u1,x2:u2,z1:P.fix-t,z2:P.fix+t,y1,y2}:{x1:P.fix-t,x2:P.fix+t,z1:u1,z2:u2,y1,y2};
   });
+  if(!rects.length)P.solid.destroyed=true;
   if(!rects.length||!img)return;
   if(!breachMaterial){
    const pm=mat('plaster');
@@ -2884,7 +3212,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   prop.destroyed=true;prop.hp=0;prop.alive[0]=0;forgetMarks(prop);
   if(prop.sill){
    const {edges,m}=prop.sill;
-   edges.setMatrixAt(edges.count++,m);edges.instanceMatrix.needsUpdate=true;edges.visible=true;
+   prop.sill.slot=edges.count;edges.setMatrixAt(edges.count++,m);edges.instanceMatrix.needsUpdate=true;edges.visible=true;
   }
   for(const s of prop.solidRefs)s.destroyed=true;
   for(const ref of prop.instanceRefs)hideInstance(ref);
@@ -2892,6 +3220,10 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    prop.meshRoot.visible=false;prop.meshRoot.removeFromParent();
    const index=nearbyModels.findIndex(q=>q.m===prop.meshRoot);
    if(index>=0)nearbyModels.splice(index,1);
+  }
+  if(!out){
+   if(prop.display)destroyProp(prop.display,null);
+   return true;
   }
   let cx=0,cy=prop.k*H+.5,cz=0;
   if(prop.bounds&&Number.isFinite(prop.bounds.x1)){
@@ -2954,7 +3286,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  }
  function finishPanel(P,dead,out,burnt=false){
   if(!dead.length)return;
-  collapse(P,dead,false,.88);recordDamage(P);rebuildPanel(P);forgetMarks(P);panelChips(P,dead,burnt?26:dead.length>30?24:9,burnt);
+  collapse(P,dead,false,.88);if(!replicating)demolition?.checkPanel(P);recordDamage(P);rebuildPanel(P);forgetMarks(P);panelChips(P,dead,burnt?26:dead.length>30?24:9,burnt);
   report(out,dead,panelCell,P,P.color,false,P.y0);
   // Structural cascade: destroy wall-mounted props whose backing panel cell broke
   for(const prop of destructibleProps){
@@ -2978,7 +3310,10 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  const blank=()=>({cells:[],count:0,walls:0,doors:0,propBreaks:[],floorBroken:[]});
  // The nearest visible surface on a ray, with its outward normal and owner.
  function probe(o,dir,range){
-  const end=point(o.x+dir.x*range,o.y+dir.y*range,o.z+dir.z*range),f=firstSurface(o,end,false,true);
+  const end=point(o.x+dir.x*range,o.y+dir.y*range,o.z+dir.z*range);
+  let f=firstSurface(o,end,false,true);
+  const decor=demolition?.trace(o,end,f,boxEntry);
+  if(decor){lastHit={kind:'solid',solid:decor.solid,axis:-1};f=decor.t}
   if(f>=1||!lastHit)return null;
   const h=lastHit,distance=f*range,p=point(o.x+dir.x*distance,o.y+dir.y*distance,o.z+dir.z*distance);
   let n=h.kind==='flag'?chamber.presidencyFlag.normal(dir):point(-dir.x,-dir.y,-dir.z);
@@ -2991,11 +3326,20 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   }
   return {...h,point:p,normal:n,distance};
  }
+ function structuralStrike(origin,dir,range,power=1){
+  const hit=probe(origin,dir,range);
+  if(!hit)return blank();
+  const out=shoot(hit,'melee',hit.distance);
+  if(power>1)demolition?.hit(hit,.53*(power-1));
+  out.point=hit.point;return out;
+ }
  function shoot(hit,weapon,dist=3){
   const out=blank();if(!hit)return out;
   const p=hit.point,n=hit.normal,shotgun=weapon==='shotgun',power=weapon==='ak'?.8:1;
+  if(!replicating)demolition?.hit(hit,({melee:.53,launcher:1.1,shotgun:.41,barrett:.72,python:.31,scar:.245,m870:.25,m249:.19,ak:.17})[weapon]||.135);
   if(hit.kind==='flag'&&chamber){
    chamber.presidencyFlag.hit(p,weapon);
+   if(!replicating&&chamber.presidencyFlag.damage>=1)demolition?.hit({...hit,kind:'solid'},1);
   }else if(hit.kind==='prop'&&hit.prop&&!hit.prop.destroyed){
    const dmg={pistol:24,mp5:22,ak:28,scar:45,python:68,m870:26,shotgun:95,barrett:160,m249:32,launcher:140}[weapon]||25;
    hit.prop.hp-=dmg;
@@ -3034,6 +3378,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  // A grenade breaches every wall, door leaf, prop, and floor core (k>=1) it can reach.
  function blast(c,power=1){
   const out=blank(),reach=2.4*power;
+  if(!replicating)demolition?.blast(c,power);
   chamber?.presidencyFlag.blast(c,power,clearLine);
   for(const P of panels){
    if(c.y<P.y0-reach||c.y>P.y0+P.h+reach)continue;
@@ -3086,8 +3431,47 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   for(const d of doors)for(const l of d.leaves){l.mesh?.geometry.dispose();l.marks?.mesh.dispose();l.chips?.mesh.dispose()}
   marks?.mesh.dispose();chips?.mesh.dispose();scorches?.mesh.dispose();bloodSplats?.mesh.dispose();bloodRuns?.mesh.dispose();bloodStains?.mesh.dispose();
  }
- function dispose(){disposed=true;direction?.stop();disposeWreck();scene.remove(root);for(const g of layers)g.traverse(m=>{if(m.isInstancedMesh)m.dispose()});for(const r of resources)r.dispose();root.clear()}
- build();indexOpenings();flush();prepareSills();bloodSets();
+ function dispose(){disposed=true;demolition?.dispose();direction?.stop();disposeWreck();scene.remove(root);for(const g of layers)g.traverse(m=>{if(m.isInstancedMesh)m.dispose()});for(const r of resources)r.dispose();root.clear()}
+ function clearRuinedDetails(){
+  for(let i=nearbyModels.length-1;i>=0;i--){
+   const {k,x,z,m}=nearbyModels[i];
+   if(demolition.gone(x,k*H,z)){m.removeFromParent();nearbyModels.splice(i,1)}
+  }
+  const m=new T.Matrix4();
+  for(const set of [marks,chips,scorches,bloodSplats,bloodRuns,bloodStains]){
+   if(!set?.mesh)continue;
+   const o=set.mesh;
+   for(let i=0;i<o.count;i++){
+    o.getMatrixAt(i,m);
+    const a=m.elements;
+    if(a[13]>.055&&demolition.gone(a[12],a[13],a[14])){
+     o.setMatrixAt(i,ZERO);o.instanceMatrix.needsUpdate=true;
+    }
+   }
+  }
+ }
+ build();indexOpenings();
+ demolition=host.UTDemolition?.create({
+  T,root,kind,W,D,H,count,batches,panels,props:destructibleProps,solids,slabs,doors,verticalRefs,verticalSolids,
+  ground(x,z,below){return Math.max(0,projectGround({x,y:below-.33,z}).y)},
+  visible:visibleInstance,hide:hideSingle,
+  removeProp(p){
+   if(p.sill){
+    const {edges,slot}=p.sill;
+    if(slot!==undefined){edges.setMatrixAt(slot,ZERO);edges.instanceMatrix.needsUpdate=true}
+    p.sill=null;
+   }
+   destroyProp(p,null);
+  },
+  removeDoor(l){
+   l.alive.fill(0);l.lost=l.alive.length;l.broken=true;
+   rebuildLeaf(l);forgetMarks(l);l.pivot.visible=false;
+  },
+  rebuild(P){rebuildPanel(P);forgetMarks(P);if(!P.solid.parts.length)P.solid.destroyed=true},
+  refresh(){refreshTopology();refreshDecor(demolition);clearRuinedDetails()},
+  noise(x,y,z){options.onPropBreak?.({center:point(x,y,z),materialType:ship?'metal':'concrete',kind:'wall'})}
+ });
+ flush();prepareSills();bloodSets();
  for(const p of spawns){
   if(p.y===0&&!foodSites[0].includes(p))foodSites[0].push(p);
  }
@@ -3103,6 +3487,10 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   T,kind,layers,resources,H,spawn,free,doors,roomTelevision,sectorGate,lift,parliamentStage,
   low:()=>lowQuality,enableTextures:img
  });
+ if(demolition){
+  const nodes=layers.slice(0,count).flatMap(g=>g.children).filter(m=>m.isMesh&&!m.isInstancedMesh&&!m.userData.anchoredDecor);
+  demolition.bindNodes(nodes,lightSites);
+ }
  // Co-op sends cumulative changes. A dropped or coalesced frame must not
  // leave a solid panel, floor, closed door or lift behind on one phone.
  const grids=panels.concat(doors.flatMap(d=>d.leaves)),damage=new Map(),breaches=[],fire=[];
@@ -3129,12 +3517,14 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  }
  function sceneFrame(){
   const l=lift;
-  return [doors.map(d=>Math.round(d.angle*1000)),[...damage.values()],breaches.slice(),fire.slice(),
+  const f=[doors.map(d=>Math.round(d.angle*1000)),[...damage.values()],breaches.slice(),fire.slice(),
    l?[activeStage,l.floor,l.top,l.to,liftStates.indexOf(l.phase),Math.round(l.surface.y1*1000),l.signal,
     +l.hostRiding,(+l.partnerRiding|(+!!l.riders?.[2]<<1)|(+!!l.riders?.[3]<<2)),+l.waitingMate,Math.round(l.stops[l.floor].leaves[1].position.x*1000)]:null];
+  if(demolition)f.push(demolition.encode());
+  return f;
  }
  function validScene(f){
-  if(!Array.isArray(f)||f.length!==5)return false;
+  if(!Array.isArray(f)||f.length!==(demolition?6:5)||demolition&&!demolition.valid(f[5]))return false;
   const [angles,holes,broken,flames,l]=f;
   if(!Array.isArray(angles)||angles.length!==doors.length||!angles.every(a=>integer(a,-1500,1500))||
    !Array.isArray(holes)||holes.length>grids.length||!Array.isArray(broken)||broken.length>floorCells.length||
@@ -3151,8 +3541,10 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
     l[0]<count&&l[1]<count&&l[2]<count&&l[3]<count&&l[4]<liftStates.length&&l[5]<=H*2000&&l[6]<2147483647&&
     l[7]<=1&&l[8]<=7&&l[9]<=1&&l[10]>=650&&l[10]<=1960;
  }
- function applyScene([angles,holes,broken,flames,state],fx){
-  if(lift){
+ function applyScene([angles,holes,broken,flames,state,missing],fx){
+  if(lift?.destroyed){
+   activeStage=Math.max(activeStage,state[0]);lift.top=Math.max(lift.top,state[2]);
+  }else if(lift){
    const l=lift;
    activeStage=state[0];activeSpawns=spawnBanks[activeStage];
    l.floor=state[1];l.top=state[2];l.to=state[3];l.phase=liftStates[state[4]];
@@ -3195,9 +3587,12 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    if(!out)out=blank();
    breakFloorCell(floorCells[id],out);
   }
-  if(out?.cells.length)fx.debris(out,out.cells[0]);
+  demolition?.apply(missing);
+  if(out?.cells.length)fx?.debris(out,out.cells[0]);
  }
- return {spawn,direction,bindCoopPartner,bindReplica,sceneFrame,validScene,applyScene,parliamentStage,presidencyFlag:chamber?.presidencyFlag,get spawns(){return activeSpawns},sectorGate,openSectorGate,sectorAt,foodSites,
+ return {structuralStrike,get destructionActive(){return !!demolition?.active},get ruins(){return !!demolition?.ruins},
+  destructionStats:()=>demolition?.stats(),spawn,direction,bindCoopPartner,bindReplica,sceneFrame,validScene,applyScene,parliamentStage,presidencyFlag:chamber?.presidencyFlag,get spawns(){return activeSpawns},sectorGate,openSectorGate,sectorAt,foodSites,
+  projectGround,get upperInaccessible(){return upperInaccessible},get topologyRevision(){return topologyRevision},
   floorIndexAt:nearestStorey,roofTopY,planBossDrop,breachBossFloor,
   bloodProbe,bloodDistance,bloodFloor,bloodPoolRadius,get floorRevision(){return floorRevision},
   walkableTileMask,tile,hasCeiling,isPerimeterSafe,safeZones,lift,unlockLift,liftTarget,recoverLanding,get activeStage(){return activeStage},

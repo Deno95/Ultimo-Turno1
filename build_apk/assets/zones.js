@@ -315,6 +315,22 @@
   }
   function update(dt){
    if(disposed||!(dt>0)||!Number.isFinite(dt))return;
+   // Resample each fixture once per topology revision. Preserve its stable
+   // slot on both peers as it drops, including the moving contact volume.
+   if(world.floorRevision&&world.projectGround){
+    let moved=false;
+    for(const t of targets){
+     if(t.p.y<=0||spent&(1<<t.index))continue;
+     if(t.revision!==world.floorRevision||t.floor===undefined){
+      t.revision=world.floorRevision;t.floor=world.projectGround(t.p).y;
+     }
+     if(t.floor>=t.p.y)continue;
+     t.speed=(t.speed||0)+18*dt;t.p.y=Math.max(t.floor,t.p.y-t.speed*dt);
+     if(t.p.y===t.floor)t.speed=0;
+     t.center.y=t.p.y+.76;moved=true;
+    }
+    if(moved)paintProps();
+   }
    const active=fires.some(f=>f.life)||burns.some(b=>b.life);
    if(active){
     for(const fire of fires)if(fire.life&&fire.revision!==world.floorRevision){
