@@ -56,8 +56,8 @@
    .map(pt=>new T.Vector3(...pt)));
   add(new T.TubeGeometry(curve,10,.031,6,false),dark,0,0,0);
   for(const z of [-.201,.201]){
-   add(new T.BoxGeometry(.146,.041,.016),scarlet,0,.72,z);
-   add(new T.BoxGeometry(.041,.15,.016),scarlet,0,.72,z);
+   add(new T.BoxGeometry(.144,.031,.016),dark,0,.752,z);
+   add(new T.BoxGeometry(.105,.022,.016),dark,0,.69,z);
   }
   const geo=new T.BufferGeometry();
   geo.setAttribute('position',new T.Float32BufferAttribute(position,3));

@@ -25,7 +25,10 @@ if not ASSETS.is_dir():
     ASSETS = ROOT / "build_apk" / "assets"
 OUTPUT = ROOT / "dist" / "screens"
 WAIT_MS = 120_000
-VIEWPORT = {"width": 960, "height": 540}
+DEVICES={"phone":(960,540),"compact":(1024,576),"large":(1280,720)}
+DEVICE=os.getenv("UT_VIEW","phone")
+WIDTH,HEIGHT=DEVICES[DEVICE]
+VIEWPORT = {"width": WIDTH, "height": HEIGHT}
 
 # A local stand-in for the Android Wi-Fi transport. Neither the numeric address
 # nor the code is used to establish a network connection.
@@ -207,7 +210,7 @@ def capture(page, name, screen="play"):
         print(name, state, flush=True)
     png = page.screenshot(type="png", scale="device", timeout=WAIT_MS)
     require(png.startswith(b"\x89PNG") and len(png)>15000, f"PNG vuoto o incompleto per {name}")
-    require(struct.unpack(">II", png[16:24]) == (1920,1080), f"Dimensione errata per {name}")
+    require(struct.unpack(">II", png[16:24]) == (WIDTH*2,HEIGHT*2), f"Dimensione errata per {name}")
     (OUTPUT / (name+".png")).write_bytes(png)
 
 
@@ -318,6 +321,8 @@ def later_levels(browser, origin):
             tap(page, "#startBtn")
             prologue(page, world, f"11-prologo-{level:02d}")
             game_ready(page, "arcade", world, level)
+            if world=="office":
+                capture(page,"13-compagnia")
             tap(page, "#pauseBtn")
             tap(page, "#leaveBtn")
             page.locator("#homeArcade").wait_for()
@@ -363,6 +368,30 @@ def paired_play(browser, origin):
             require(not page.evaluate("() => !!window.seenPrologue"), "Prologo in co-op")
 
 
+def tablet_play(browser,origin):
+    """Render a fresh campaign using tablet-sized mobile viewports."""
+    with run_context(browser, origin, completed=True) as visit:
+        page=visit()
+        tap(page, "#homeHeroes")
+        tap(page, '#heroChoices [data-hero="salo"]')
+        tap(page, "#backBtn")
+        for world,level in (("ship",5),("office",8),("house",2)):
+            tap(page, "#homeArcade")
+            tap(page, f'[data-world="{world}"]')
+            tap(page, f'[data-level="{level}"]')
+            tap(page, "#startBtn")
+            game_ready(page, "arcade", world, level)
+            capture(page, f"{DEVICE}-{world}")
+            tap(page, "#pauseBtn")
+            tap(page, "#leaveBtn")
+            page.locator("#homeArcade").wait_for()
+        tap(page, "#homeHeroes")
+        tap(page, '#heroChoices [data-hero="skanderbeg"]')
+        tap(page, "#trySkanderbeg")
+        game_ready(page,"training","house",1)
+        capture(page,f"{DEVICE}-skanderbeg")
+
+
 def feature_banner(browser, origin):
     """Render the store title with the same type and artwork as the app."""
     page = browser.new_page(viewport={"width": 1024, "height": 500}, device_scale_factor=1)
@@ -399,6 +428,9 @@ def main():
     with serve() as origin, sync_playwright() as pw:
         browser = launch(pw)
         try:
+            if DEVICE != "phone":
+                tablet_play(browser,origin)
+                return
             feature_banner(browser, origin)
             first_play(browser, origin)
             later_levels(browser, origin)
