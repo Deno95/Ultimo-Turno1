@@ -61,10 +61,12 @@ public final class GameActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccess(false);
-        final boolean coop = "it.atelier.ultimoturno.coop".equals(getPackageName())
-                || "it.atelier.ultimoturno.online".equals(getPackageName())
-                || "it.atelier.ultimoturno.online.beta21".equals(getPackageName());
-        final String relay = coop ? configuredRelay() : "";
+        // The build writes the current package name for network-enabled variants
+        // only. Fail closed if this install has no matching network configuration.
+        final Bundle network = networkMetadata();
+        final boolean coop = getPackageName().equals(network.getString("it.atelier.ultimoturno.COOP_PACKAGE"))
+                && checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED;
+        final String relay = coop ? network.getString("it.atelier.ultimoturno.RELAY", "") : "";
         settings.setBlockNetworkLoads(relay.isEmpty());
         final Map<String, String> pageHeaders = new HashMap<>();
         pageHeaders.put("Cache-Control", "no-store");
@@ -183,12 +185,12 @@ public final class GameActivity extends Activity {
         game.loadUrl(AssetOrigin.ENTRY);
     }
 
-    private String configuredRelay() {
+    private Bundle networkMetadata() {
         try {
             Bundle data = getPackageManager().getApplicationInfo(getPackageName(), PackageManager.GET_META_DATA).metaData;
-            return data == null ? "" : data.getString("it.atelier.ultimoturno.RELAY", "");
+            return data == null ? Bundle.EMPTY : data;
         } catch (PackageManager.NameNotFoundException missing) {
-            return "";
+            return Bundle.EMPTY;
         }
     }
 

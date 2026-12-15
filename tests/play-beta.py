@@ -49,6 +49,9 @@ LAN_BRIDGE = """
     }
   };
   window.TurnoLAN = {
+    // All external sockets remain blocked by run_context; only menu discovery
+    // needs a well-formed relay address here.
+    relayUrl() { return 'wss://relay.invalid/room'; },
     host() {
       role = 'host';
       queueMicrotask(() => UTCoop.receive('waiting', JSON.stringify({ip, code})));
@@ -170,6 +173,8 @@ def run_context(browser, origin, completed=False):
         page.goto(origin + "/index.html", wait_until="domcontentloaded")
         page.locator("#interface:not([inert]) #homeContinue").wait_for()
         page.evaluate("() => document.fonts.ready.then(() => true)")
+        require(page.locator("#homeCoop").is_visible(), "Voce co-op assente")
+        require(page.locator("#coopBadge").inner_text().lower()=="internet / wi-fi", "Modalità Internet assente")
         require(not errors, " · ".join(errors))
         return page
 
@@ -373,6 +378,8 @@ def check_upgrades(browser, origin):
     with run_context(browser, origin, completed=True) as visit:
         page=visit()
         tap(page, "#homeCoop")
+        require(page.locator("#coopInternet").is_enabled() and page.locator("#coopLocal").is_enabled(),
+                "Trasporto co-op disabilitato")
         tap(page, "#coopSize4")
         require("32 zombie" in page.locator("#coopRules").inner_text().lower(), "Quota squadra")
         capture(page,"14-squadra","coop")

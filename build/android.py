@@ -24,7 +24,7 @@ VARIANTS = {
     'cloud': (BASE_PACKAGE + '.cloud', 'Ultimo Turno Cloud'),
     'coop': (BASE_PACKAGE + '.coop', 'Ultimo Turno Co-op'),
     'online': (BASE_PACKAGE + '.online', 'Ultimo Turno Online'),
-    'beta': (BASE_PACKAGE + '.online.beta22', 'Ultimo Turno 2.2 Beta'),
+    'beta': (BASE_PACKAGE + '.online.beta221', 'Ultimo Turno 2.2.1 Beta'),
 }
 ONLINE_VARIANTS = ('online', 'beta')
 NETWORK_VARIANTS = ('coop', *ONLINE_VARIANTS)
@@ -62,6 +62,8 @@ def variant_manifest(variant, destination, relay_url=''):
     if variant in NETWORK_VARIANTS:
         permission = ElementTree.Element('uses-permission', {ANDROID + 'name': 'android.permission.INTERNET'})
         app.insert(1, permission)
+        ElementTree.SubElement(app.find('application'), 'meta-data', {
+            ANDROID + 'name': BASE_PACKAGE + '.COOP_PACKAGE', ANDROID + 'value': package})
         if relay_url:
             ElementTree.SubElement(app.find('application'), 'meta-data', {
                 ANDROID + 'name': BASE_PACKAGE + '.RELAY', ANDROID + 'value': relay_endpoint(relay_url)})
@@ -106,6 +108,20 @@ def verify_assets(archive, assets, prefix):
     print(f'{len(paths)} asset verificati')
 
 
+def check_network(variant, metadata, dex, relay_url):
+    package, _ = VARIANTS[variant]
+    key = BASE_PACKAGE + '.COOP_PACKAGE'
+    relay = BASE_PACKAGE + '.RELAY'
+    if variant in NETWORK_VARIANTS:
+        assert metadata.get(key) == package, 'Co-op non abilitata per il pacchetto compilato'
+        assert key.encode() in dex and b'TurnoLAN' in dex and b'hostSquad' in dex, 'Bridge co-op assente'
+        expected = relay_endpoint(relay_url or (ONLINE_RELAY if variant in ONLINE_VARIANTS else ''))
+        assert metadata.get(relay, '') == expected, 'Relay non corrispondente alla variante'
+        print('Bridge TurnoLAN verificato per', package, 'LAN + WSS' if expected else 'LAN')
+    else:
+        assert key not in metadata and relay not in metadata, 'Rete presente in una variante offline'
+
+
 def verify(apk, args):
     print(run(*android_executable(args.apksigner), 'verify', '--verbose', '--print-certs', apk, capture=True))
     badging = run(args.aapt2, 'dump', 'badging', apk, capture=True)
@@ -122,8 +138,18 @@ def verify(apk, args):
     permissions = re.findall(r"^uses-permission[^:]*: name='([^']+)'", badging, re.MULTILINE)
     assert permissions == (['android.permission.INTERNET'] if args.variant in NETWORK_VARIANTS else []), badging
     print(identity)
+    # Check metadata from the linked binary manifest, not just the input XML.
+    tree = run(args.aapt2, 'dump', 'xmltree', '--file', 'AndroidManifest.xml', apk, capture=True)
+    metadata = {}
+    for block in re.split(r'(?m)^\s*E: ', tree):
+        if not block.startswith('meta-data'):
+            continue
+        attrs = dict(re.findall(r'android:(name|value)(?:\([^)]*\))?="([^"]*)"', block))
+        if 'name' in attrs:
+            metadata[attrs['name']] = attrs.get('value')
     with zipfile.ZipFile(apk) as archive, apk.open('rb') as binary:
         assert archive.read('classes.dex').startswith(b'dex\n')
+        check_network(args.variant, metadata, archive.read('classes.dex'), args.relay_url)
         verify_assets(archive, args.assets, 'assets/')
         resource = archive.getinfo('resources.arsc')
         binary.seek(resource.header_offset + 26)
@@ -168,6 +194,8 @@ def build_bundle(args, work, manifest, dex):
         p.get(ANDROID + 'name') for p in source.findall('uses-permission')]
     with zipfile.ZipFile(bundle) as archive:
         assert archive.read('base/dex/classes.dex') == (dex / 'classes.dex').read_bytes()
+        metadata = {m.get(ANDROID+'name'):m.get(ANDROID+'value') for m in root.findall('application/meta-data')}
+        check_network(args.variant, metadata, archive.read('base/dex/classes.dex'), args.relay_url)
         verify_assets(archive, args.assets, 'base/assets/')
     print(f'Bundle da firmare con la chiave di caricamento. SHA-256 {hashlib.sha256(bundle.read_bytes()).hexdigest()}')
     os.replace(bundle, args.output)
