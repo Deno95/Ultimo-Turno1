@@ -252,9 +252,11 @@
   if(kind==='parliament')parliament();
 
   function prepare(number,mode){
-   if(kind!=='house')return;
+   // The intro owns only the very first position. All subsequent areas
+   // use the actual crossing point selected by world.resumeCheckpoint().
+   if(kind!=='house'||number!==1&&mode!=='training')return;
    Object.assign(spawn,origin);
-   if(number!==1||mode==='training')return;
+   if(mode==='training')return;
    // Validate all three origins including the client-side co-op offsets.
    const x=-8.95,z=-3.85;
    if([-.55,0,.55].every(d=>free(x+d,0,z,.34,false))){

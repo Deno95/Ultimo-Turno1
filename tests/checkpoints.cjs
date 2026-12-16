@@ -5,7 +5,7 @@
 const assert=require('node:assert/strict');
 const {gameStore,storage,load,solo,pair}=require('./profile-fixture.cjs');
 const saves=storage(),g=gameStore(saves,true,true);
-load(g,['checkpoints','coast','capital','districts','collapse-fx','demolition']);
+load(g,['direction','checkpoints','coast','capital','districts','collapse-fx','demolition']);
 assert.equal(g.UTChapters.all.length,13);
 let active=null,scene=null,world=null,previousExit,previousDamage;
 for(const c of g.UTChapters.all){
@@ -32,6 +32,11 @@ for(const c of g.UTChapters.all){
   assert.equal(world.sceneFrame()[5],previousDamage);
   assert.equal(world.spawn.z,previousExit.z);
   assert.equal(world.spawn.x,previousExit.x);
+ }
+ world.direction.prepare(level,'arcade');
+ if(previousExit&&c.part>1){
+  assert.equal(world.spawn.z,previousExit.z,'intro reset the longitudinal position');
+  assert.equal(world.spawn.x,previousExit.x,'intro reset the lateral position');
  }
  const player={...world.spawn,vy:0,heroId:'edo'},events=[];
  let result,entered=0,area=0;

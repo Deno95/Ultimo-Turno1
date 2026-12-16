@@ -72,6 +72,7 @@
 .routeInfo .routeRival {font-weight:600;font-size:clamp(13px,1.42vw,18px);color:#e6d9cd}
 .routeRival i{color:#f36d71}
 .routeReplay{
+ pointer-events:auto;touch-action:manipulation;z-index:2;
  position:absolute;right:var(--pad);bottom:clamp(7px,3.4vh,42px);min-height:44px;
  font:700 clamp(13px,1.53vw,19px)/1 var(--label);background:#271f20;color:#ffddaa;
  border:1px solid #dcbf7c66;border-radius:5px;padding:8px;
