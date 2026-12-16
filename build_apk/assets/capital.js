@@ -3,7 +3,7 @@
    Ground is continuous. All scenery uses the world's own breakable batches. */
 (function(host){
  'use strict';
- function build({kind,H,ground,box,block,cyl,post,shape,roof,sign,zone,spawn,glass,plant,prop}){
+ function build({kind,H,lamp,ground,box,block,cyl,post,shape,roof,sign,zone,spawn,glass,plant,prop}){
   if(kind!=='office'&&kind!=='parliament')return;
   const office=kind==='office',pi=Math.PI,sides=[-1,1];
   const brass='#cd9650',iron='#313e49',black='#17242d',steel='#647987',concrete='#93a0a4',
@@ -20,6 +20,7 @@
   function streetLamp(x,t){
    const h=office?5.3:4.15,s=Math.sign(x),u=x-s*.83;
    post(iron,x,0,t,.16,h,.16,'metal');
+   lamp(x,h-.3,t,office?'Scalo e centro dati':'Viale');
    cyl(iron,x,.28,t,.36,.56,.36,'metal');
    cyl(brass,x,.57,t,.29,.097,.29,'metal');
    if(office){
@@ -209,6 +210,7 @@
     box(iron,0,3.54,t-.69,9.26,.94,.18,'metal');
     box(ice,0,3.06,t-.72,8.12,.069,.11,'glow');
     sign(label,0,3.53,t-.789,0,3.54);
+    lamp(0,2.98,t,label);
    }
    portal(55,'Centro dati');portal(101,'Compagnia');
    function rack(x,t){

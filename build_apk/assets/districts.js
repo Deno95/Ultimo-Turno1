@@ -8,6 +8,7 @@
   const range=(t1,t2)=>[Math.min(Z(t1),Z(t2)),Math.max(Z(t1),Z(t2))];
   const api={
    kind,H,
+   lamp:(x,y,t,label)=>a.lamp(x,y,Z(t),label),
    ground(x1,x2,t1,t2,c,type='plaster'){
     const [z1,z2]=range(t1,t2);
     paint(0,x1,x2,z1,z2,STONE);ground(0,x1,x2,z1,z2,c,type);

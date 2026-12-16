@@ -1771,7 +1771,7 @@
       }
       if(sites.length){
         tubes=new T.InstancedMesh(tubeGeo,tubeMat,sites.length);tubes.name='Tubi al neon';
-        for(let i=0;i<sites.length;i++){const s=sites[i];tubeObj.position.set(s.x,s.y,s.z);tubeObj.quaternion.identity();tubeObj.scale.set(1,1,1);tubeObj.updateMatrix();
+        for(let i=0;i<sites.length;i++){const s=sites[i];tubeObj.position.set(s.x,s.y,s.z);tubeObj.quaternion.identity();tubeObj.scale.setScalar(s.source.builtIn?0:1);tubeObj.updateMatrix();
           tubes.setMatrixAt(i,tubeObj.matrix);tubes.setColorAt(i,warm)}
         tubes.instanceMatrix.needsUpdate=true;tubes.instanceColor.needsUpdate=true;tubes.computeBoundingSphere();scene.add(tubes);
       }
@@ -1826,7 +1826,7 @@
       let changed=false;
       for(let i=0;i<sites.length;i++){
         const s=sites[i];
-        if(s.broken||!s.source.destroyed)continue;
+        if(s.broken||!s.source.destroyed&&!s.source.holder?.destroyed)continue;
         s.broken=true;s.level=0;s.outUntil=0;changed=true;
         tubeObj.scale.setScalar(0);tubeObj.updateMatrix();tubes.setMatrixAt(i,tubeObj.matrix);
       }

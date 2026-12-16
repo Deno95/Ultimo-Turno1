@@ -3,7 +3,7 @@
  * seam at the checkpoint. All solid props and fixtures use the world batches. */
 (function(host){
  'use strict';
- function build({kind,H,ground,box,block,cyl,post,shape,sign,zone,spawn,wall,glass,plant,prop,roof}){
+ function build({kind,H,lamp:illuminate,ground,box,block,cyl,post,shape,sign,zone,spawn,wall,glass,plant,prop,roof}){
   const PI=Math.PI,half=PI/2,sides=[-1,1],ship=kind==='ship';
   const steel='#2a404b',ink='#192735',rail='#778a89',ivory='#efe3bf',gold='#e2a339',
     rust='#bc5530',sea='#197676',amber='#ffca6c',ice='#9ae8fa',red='#ff5938';
@@ -72,6 +72,7 @@
     brace(steel,u,height-.78,head,height+.03,t,.1);
     metal(steel,head,height,t,.88,.15,.41);
     lit(amber,head,height-.085,t,.8,.046,.34);
+    illuminate(head,height-.20,t,ship?"Ponte di carico":t<52?"Via del Porto":"Porto");
     box(amber,head,.009,t,5,.005,5,'lampPool');
    });
   }
@@ -482,6 +483,7 @@
      metal(steel,s*5.11,H-.34,t,10.24,.19,.27);
      metal(ink,s*1.49,H-.49,t,.45,.16,2.28);
      lit(i%3===0?amber:ice,s*1.49,H-.59,t,.36,.065,2.15);
+     illuminate(s*1.49,H-.64,t,"Sala turbine");
      lit(i%3===0?amber:ice,s*2.31,.012,t,.081,.013,.73);
     }
     for(const t of [70.1,86.1]){

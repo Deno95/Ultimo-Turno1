@@ -1618,9 +1618,11 @@
     if(!horror){atmosphere?.refreshFixtures?.();return}
     if(world&&world.kind!=='empty'){
       const covered=world.hasCeiling(player),blend=1-Math.exp(-dt*3.2);
-      const density=covered?NIGHT.density[world.kind]:world.kind==='ship' ? .025 : world.checkpoint?.extension ? .027 : .039;
+      const longRoom=world.checkpoint?.extension;
+      const density=covered?(longRoom?.044:NIGHT.density[world.kind]):world.kind==='ship'?.025:longRoom?.027:.039;
       scene.fog.density+=(density-scene.fog.density)*blend;
-      hemisphere.intensity+=((covered?(world.kind==='parliament'?1.12:NIGHT.hemi):1.44)-hemisphere.intensity)*blend;
+      const light=longRoom?(covered?1.48:1.88):covered?(world.kind==='parliament'?1.12:NIGHT.hemi):1.44;
+      hemisphere.intensity+=(light-hemisphere.intensity)*blend;
     }
     if(!atmosphere)return;
     const armed=section==="playing"&&player.hp>0&&!!combat&&!combat.motion.rolling&&

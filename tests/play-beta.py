@@ -427,7 +427,10 @@ def tablet_play(browser,origin):
                         opts.onFinish(true,{...game.state(),score:1200});
                     };
                 }
-                if(opts.mode==='arcade'&&opts.level===3)window.nextDistrict=opts.world;
+                if(opts.mode==='arcade'&&opts.level===3){
+                    window.nextDistrict=opts.world;
+                    window.damageOnArrival=opts.world.sceneFrame()[5];
+                }
                 return game;
             };
         }""")
@@ -443,10 +446,20 @@ def tablet_play(browser,origin):
             if level==2:
                 page.evaluate("() => advanceDistrict()")
                 game_ready(page, "arcade", "house", 3)
-                require(page.evaluate("""() => window.previousDistrict===window.nextDistrict &&
-                    nextDistrict.destructionActive && nextDistrict.sceneFrame()[5]===window.damageAtStop &&
-                    nextDistrict.spawn.z>72 && nextDistrict.checkpoint.title==='Porto' &&
-                    ArcGame.getSnapshot().player.z>72"""), "Mondo o danni persi al porto")
+                # The same scene must reach the next checkpoint. A falling
+                # deck can lose more support during the next few frames.
+                result=page.evaluate("""() => {
+                    const now=nextDistrict.sceneFrame()[5];
+                    const retains=mask=>mask.length===damageAtStop.length &&
+                        [...damageAtStop].every((v,i)=>(parseInt(mask[i],16)&parseInt(v,16))===parseInt(v,16));
+                    return {sameScene:previousDistrict===nextDistrict,
+                        oldDamage:/[1-9a-f]/.test(damageAtStop)&&retains(damageOnArrival),
+                        stillBroken:nextDistrict.destructionActive&&retains(now),
+                        correctStop:nextDistrict.spawn.z>72&&nextDistrict.checkpoint.title==='Porto',
+                        playerMoved:ArcGame.getSnapshot().player.z>72};
+                }""")
+                print("Passaggio strada-porto",result,flush=True)
+                require(all(result.values()), "Errore al porto "+str(result))
                 capture(page, f"{DEVICE}-porto")
             tap(page, "#pauseBtn")
             tap(page, "#leaveBtn")

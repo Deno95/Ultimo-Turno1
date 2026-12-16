@@ -71,7 +71,11 @@ function create(kind,scene,options={}){
  function buildDistricts(){
   if(!corridor)return;
   addingDistricts=true;
-  districts=host.UTDistricts.build({kind,H,route:corridor,paint,STONE,ground,slabs,box,shape,solidBox,addSolid,zone,sign,registerProp,cyl,wall,glassPane,plant});
+  districts=host.UTDistricts.build({kind,H,route:corridor,paint,STONE,ground,slabs,box,shape,solidBox,addSolid,zone,sign,registerProp,cyl,wall,glassPane,plant,
+   lamp(x,y,z,room){
+    // Bind to the actual fixture, including its individually destructible prop.
+    lightSites.push({x,y,z,room,k:0,builtIn:true,holder:activePropRecord});
+   }});
   addingDistricts=false;
  }
  const parliamentStage=parliament?corridor?4:Math.max(1,Math.min(4,Math.trunc(options.stage)||4)):0;
@@ -3534,7 +3538,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  }
  // Only fixtures under a real ceiling light a room (open decks and the terrace have none).
  for(let i=lightSites.length-1;i>=0;i--){const L=lightSites[i];
-  if(!parliament&&!slabs.some(s=>L.x>=s.x1&&L.x<=s.x2&&L.z>=s.z1&&L.z<=s.z2&&s.y1>L.y-.05&&s.y1<L.y+.5))lightSites.splice(i,1)}
+  if(!L.builtIn&&!parliament&&!slabs.some(s=>L.x>=s.x1&&L.x<=s.x2&&L.z>=s.z1&&L.z<=s.z2&&s.y1>L.y-.05&&s.y1<L.y+.5))lightSites.splice(i,1)}
  // Room lamps and screens are dimmed in the horror lighting (they glow but cast nothing).
  function setGlow(f){const m=solidMat.glow;if(m)m.color.setScalar(f)}
  const spawn=chamber?.spawn||{x:0,y:0,z:bare?-3:ship?-7.5:-8,yaw:0};
@@ -3551,7 +3555,17 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    c.pads=districts.banks[c.zone];
    c.rooms=districts.rooms[c.zone];
    c.food=[c.pads];c.ammo=c.pads.filter((p,i)=>i%3===0);
-   c.foam=[9,20,34,45].map((t,i)=>[i%2?1.18:-1.18,corridor.Z(c.zone*52+t)]);
+   // Put pickups at the sides of each travel lane, away from the centre
+   // of the camera. Use the same construction order on each phone.
+   const offsets=ship?[3.5,2.4,3.8,2.6]:house?[5.4,6.6,4.7,3.6]:[5.3,6.1,4.9,5.9];
+   c.foam=[12,22,32,44].map((t,i)=>{
+    const z=corridor.Z(c.zone*52+t),side=(i+c.zone)%2?-1:1;
+    const x=(offsets[i]||3.5)*side;
+    for(const delta of [0,.9,-1.2,2,-2])for(const offset of [x,-x,side*3.1,-side*3.1]){
+     if(free(offset,0,z+delta,.4,false))return [offset,z+delta];
+    }
+    return [side*2,z];
+   });
   }
   Object.assign(spawn,c.from);Object.assign(exit,c.target);
   if(upperInaccessible)exit.y=0;
