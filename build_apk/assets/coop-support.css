@@ -88,3 +88,26 @@
  .coopTicket.multiTicket{grid-template-columns:1fr auto}
  .coopTicket.multiTicket .inviteActions{grid-column:1/-1}
 }
+
+/* RTT shares the pause touch target without covering the objective or the rescue guide. */
+#hud.coop #pauseBtn.hasNetwork{flex-direction:column;gap:2px;min-width:62px;padding:3px 1px}
+#hud.coop #pauseBtn.hasNetwork>i{width:18px;height:18px}
+#netQuality{display:flex;align-items:center;gap:4px;line-height:1;color:#c3ccd4}
+#netTime{font:700 10px/12px Roboto,Arial,sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
+.netBars{display:flex;align-items:flex-end;gap:1px;height:10px}
+.netBars b{width:3px;height:4px;background:currentColor;border-radius:1px}
+.netBars b:nth-child(2){height:7px}
+.netBars b:last-child{height:10px}
+#netQuality[data-quality=good]{color:#87f5cf}
+#netQuality[data-quality=fair]{color:#ffda8b}
+#netQuality[data-quality=slow]{color:#ff9894}
+#netQuality[data-quality=fair] b:last-child,#netQuality[data-quality=slow] b:not(:first-child),#netQuality[data-quality=waiting] b{opacity:.3}
+#drawer #pauseInfo{font-size:clamp(14px,3.8vh,17px);font-weight:700;color:#f8f6ef;line-height:1.35}
+#drawer #pauseInfo.remotePause{border-left:3px solid #78e2bd;padding:7px 10px;background:#102e27;color:#a6f7d9}
+#pauseNetwork:empty{display:none}
+body[data-screen=pause] #backBtn:disabled{visibility:hidden}
+@media(max-width:480px),(max-height:300px){
+ #hud.coop #pauseBtn.hasNetwork{min-width:44px}
+ #netQuality .netBars{display:none}
+ #netTime{font-size:9px}
+}

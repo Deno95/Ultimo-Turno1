@@ -21,22 +21,32 @@
  // each endpoint holds a private waiting socket so either phone can change
  // networks without losing its slot. Only the healthy end needs to survive.
  // No second copy of the game stream and no room codes or proofs on disk.
- function standby(s,online,freeze,take){
-  let incoming=null,outgoing=null,offer=null,winner=null,busy=false,dead=false;
-  let armTimer,dialTimer,rotateTimer,tries=0,listenDelay=2400;
+ function standby(s,seat,online,freeze,take){
+  // Idle v1 listeners were being cut by the path before the ten-minute
+  // invitation expiry, sometimes on both phones in the same millisecond.
+  // Stagger the pairs and the two ends of each pair. A replacement opens
+  // alongside the current listener until the peer confirms its new offer.
+  let incoming=null,next=null,outgoing=null,offer=null,winner=null,busy=false,dead=false;
+  let armTimer,dialTimer,tries=0,listenDelay=2400,rotations=0,confirmedPeer=false;
+  const leader=s.role==='host';
+  const firstRotation=leader?116000+(seat-1)*10000:206000+Number(s.code)%20000;
   function wake(){
-   if(busy)dial(80);else if(!incoming)arm(200);
+   if(!usable())return;
+   if(busy){
+    if(outgoing?.ws?.readyState===0)closeOne(outgoing);
+    dial(65+seat*31);
+   }else if(!incoming&&!next&&listenDelay<30000)arm(200);
   }
   host.addEventListener?.('online',wake);
-  const leader=s.role==='host';
   const token=()=>Array.from(host.crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,'0')).join('');
   const proof=t=>typeof t==='string'&&/^[a-f0-9]{48}$/.test(t);
   const usable=()=>!dead&&online()&&!s.ticket;
-  const live=r=>usable()&&(incoming===r||outgoing===r);
+  const live=r=>usable()&&(incoming===r||next===r||outgoing===r);
   function closeOne(r){
    if(!r)return;
    clearTimeout(r.guard);
-   if(r===incoming){incoming=null;clearTimeout(rotateTimer)}
+   if(r===incoming)incoming=null;
+   if(r===next)next=null;
    if(r===outgoing)outgoing=null;
    if(r===winner)winner=null;
    if(r.ws){
@@ -46,27 +56,58 @@
   }
   function stop(){
    host.removeEventListener?.('online',wake);
-   dead=true;clearTimeout(armTimer);clearTimeout(dialTimer);clearTimeout(rotateTimer);
-   closeOne(incoming);closeOne(outgoing);offer=null;
+   dead=true;clearTimeout(armTimer);clearTimeout(dialTimer);
+   closeOne(incoming);closeOne(next);closeOne(outgoing);offer=null;
   }
-  function arm(delay=400){
-   if(!usable()||incoming||busy)return;
+  function arm(delay){
+   if(!usable()||next||busy)return;
    clearTimeout(armTimer);
    armTimer=setTimeout(()=>{
-    if(usable()&&!incoming&&!busy)connect(true,{dial:token(),answer:token()});
+    if(usable()&&!next&&!busy)connect(true,{dial:token(),answer:token()});
    },delay);
   }
+  function control(...args){
+   if(!usable()||busy||s.ws?.readyState!==1)return false;
+   try{s.ws.send(JSON.stringify(['~slot',...args]));return true}catch(_){return false}
+  }
+  function advertise(r){
+   r.after=s.sent;
+   return control(r.code,r.secret.dial,r.secret.answer);
+  }
+  function install(r){
+   if(!usable()||busy||!r||r!==next||!r.waiting||r.paired)return;
+   clearTimeout(r.guard);
+   closeOne(incoming);incoming=r;next=null;
+   // Count from creation, so waiting for an ACK never stretches the lease.
+   const renewal=rotations++?180000:firstRotation;
+   arm(Math.max(1000,renewal-(now()-r.started)));
+  }
+  function registered(r,code){
+   r.waiting=true;r.code=code;clearTimeout(r.guard);listenDelay=2400;
+   if(busy)return;
+   if(!advertise(r))return lost(r);
+   if(!incoming)return install(r);
+   // Both offers are usable if the primary dies during the handoff.
+   // A previous client acknowledges indirectly when it receives a later
+   // game update on the same FIFO. While paused it sends no sample ACK.
+   r.guard=setTimeout(()=>{
+    if(!live(r)||busy||next!==r)return;
+    if(!confirmedPeer&&s.ws?.readyState===1&&!s.ws.bufferedAmount)install(r);
+    else lost(r);
+   },15000);
+  }
   function dial(delay){
-   if(!usable()||!busy||!offer||winner||outgoing||tries>=8)return;
+   if(!usable()||!busy||!offer||winner||outgoing||tries>=(s.count>2?8:10))return;
    clearTimeout(dialTimer);
    dialTimer=setTimeout(()=>{
     if(usable()&&busy&&offer&&!winner&&!outgoing){tries++;connect(false,offer)}
    },delay);
   }
   function rescue(){
-   if(!usable()||(!offer&&!incoming?.waiting))return false;
+   if(!usable()||(!offer&&!incoming?.waiting&&!next?.waiting))return false;
    if(!busy){
-    busy=true;clearTimeout(armTimer);clearTimeout(rotateTimer);
+    busy=true;clearTimeout(armTimer);
+    if(next?.waiting&&!next.paired)clearTimeout(next.guard);
     freeze();
     // Prefer a single call from the guest. The leader alone selects a
     // winner if a delayed mobile connection crosses the reverse call.
@@ -81,10 +122,19 @@
     if(!r.local&&r.paired)offer=null;
     // Losing the local listener at the same time as the primary must
     // not reschedule the reverse call ahead of the other seats.
-    if(!r.local||r.verified)dial(Math.min(5500,480*2**tries));
+    if(!r.local||r.verified)dial(Math.min(s.count>2?5500:3600,480*2**tries));
    }else{
-    arm(listenDelay);
-    listenDelay=Math.min(30000,listenDelay*2);
+    // If a candidate disappeared after offering itself, advertise the old
+    // code again. A withdrawal only applies to the matching offer.
+    if(r.waiting){
+     if(incoming?.waiting)advertise(incoming);
+     else control(null,r.code);
+    }
+    if(next?.waiting)install(next);
+    else if(!next){
+     arm(listenDelay);
+     listenDelay=Math.min(30000,listenDelay*2);
+    }
    }
   }
   function guard(r,ms){
@@ -99,7 +149,7 @@
   }
   function connect(local,secret){
    const r={local,secret,ws:null,waiting:false,paired:false,verified:false};
-   if(local)incoming=r;else outgoing=r;
+   if(local){r.started=now();next=r}else outgoing=r;
    try{r.ws=new host.WebSocket(s.url)}catch(_){lost(r);return}
    const ws=r.ws;
    guard(r,local?13000:5000);
@@ -113,13 +163,7 @@
     try{if(typeof e.data==='string'&&e.data.length<512)m=JSON.parse(e.data)}catch(_){}
     if(!r.paired){
      if(local&&!r.waiting&&m?.event==='waiting'&&codeOK(m.code)){
-      r.waiting=true;clearTimeout(r.guard);listenDelay=2400;
-      // Replace a standby before the old relay's ten-minute invite expiry.
-      rotateTimer=setTimeout(()=>{if(live(r)&&!busy){closeOne(r);arm(20)}},leader?490000:540000);
-      if(!busy){
-       try{s.ws.send(JSON.stringify(['~slot',m.code,secret.dial,secret.answer]))}catch(_){lost(r)}
-      }
-      return;
+      return registered(r,m.code);
      }
      if(local&&m?.event==='error'&&/troppi tentativi/i.test(m.message)){
       listenDelay=61000;return lost(r);
@@ -155,10 +199,22 @@
   // Recovery of live seats takes priority over replenishing reserves.
   // Three returning pairs can share the same NAT and admission budget.
   arm(s.resumes&&s.count>2?8000:400);
-  return {stop,rescue,ready:()=>!!(incoming?.waiting&&offer),accept(m){
-   if(!usable()||busy||m.length!==4||!codeOK(m[1])||!proof(m[2])||!proof(m[3])||m[2]===m[3])return;
-   offer={code:m[1],dial:m[2],answer:m[3]};
-  }};
+  return {stop,rescue,ready:()=>!!(incoming?.waiting&&offer),
+   received(seq){if(next?.waiting&&seq>next.after)install(next)},
+   accept(m){
+    if(!usable()||busy)return;
+    // The short forms are ignored by 2.6.1. No new application packet.
+    if(m.length===2&&codeOK(m[1])){
+     if(next?.code===m[1]||incoming?.code===m[1])confirmedPeer=true;
+     if(next?.code===m[1])install(next);
+    }else if(m.length===3&&m[1]===null&&offer?.code===m[2]){
+     offer=null;
+    }else if(m.length===4&&codeOK(m[1])&&proof(m[2])&&proof(m[3])&&m[2]!==m[3]){
+     offer={code:m[1],dial:m[2],answer:m[3]};
+     control(m[1]);
+    }
+   }
+  };
  }
  function channel(seat){
   let active=null;
@@ -173,7 +229,7 @@
   function close(){
    const s=active;
    if(!s)return;
-   active=null;
+   active=null;host.removeEventListener?.('online',wakeTicket);
    clearTimeout(s.timer);clearTimeout(s.retry);
    s.reserve?.stop();
    if(s.live&&!s.ticket&&s.ws?.readyState===1){
@@ -209,16 +265,24 @@
    s.timer=setTimeout(()=>fail(s,EXPIRED),Math.max(0,remaining));
    notify('reconnecting',remaining);
   }
+  function wakeTicket(){
+   const s=active;
+   if(!s?.ticket||!s.until||now()>=s.until||s.ws&&s.ws.readyState!==0)return;
+   // Android may report connectivity immediately after a failed attempt.
+   // Expedite an unsent resume only. Never replay one already in flight.
+   disconnect(s);clearTimeout(s.retry);
+   s.retry=setTimeout(()=>connect(s),65+seat*31);
+  }
   function retry(s){
    if(active!==s)return;
    disconnect(s);clearTimeout(s.retry);
    s.retry=setTimeout(()=>connect(s),s.delay);
    // A full squad can share a public IP; taper retries to respect relay limits.
-   s.delay=s.ticket?Math.min(s.delay*2.7,5800):Math.min(s.delay*2,8000);
+   s.delay=s.ticket?Math.min(s.delay*2.7,s.count>2?5800:3200):Math.min(s.delay*2,8000);
   }
   function enable(s){
    if(active!==s||s.ticket||s.reserve||!s.live||!host.crypto?.getRandomValues)return;
-   s.reserve=standby(s,()=>active===s,()=>{
+   s.reserve=standby(s,seat,()=>active===s,()=>{
     disconnect(s);suspend(s,30000);
    },ws=>{
     if(active!==s){ws.close();return}
@@ -261,6 +325,7 @@
    }
    if(msg?.event==='ticket'&&!s.ticket&&typeof msg.ticket==='string'&&/^[a-f0-9]{64}$/.test(msg.ticket)){
     s.reserve?.stop();s.reserve=null;s.ticket=msg.ticket;
+    host.addEventListener?.('online',wakeTicket);
     return;
    }
    if(!s.ticket)return fail(s,FAILED);
@@ -318,7 +383,7 @@
      if(m[0]==='~ack'&&m.length===2&&Number.isSafeInteger(m[1])&&m[1]>s.acked&&m[1]<=s.sent){
       const ms=now()-s.acks[m[1]%16];
       s.rtt=s.rtt ? .8*s.rtt+.2*ms : ms;
-      s.acked=m[1];return;
+      s.acked=m[1];s.reserve?.received(s.acked);return;
      }
      if(m[0]==='~slot'&&!s.ticket){s.reserve?.accept(m);return}
      if(m[0]==='~bye'&&m.length===1)return fail(s,'Il compagno ha lasciato la stanza.');

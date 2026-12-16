@@ -1,6 +1,6 @@
 /* Campaign co-op · The host owns the simulation. The guest only poses local models.
- * Positions are sent as integer centimetres, angles as milliradians. A standing fighter always travels
- * in full. Stationary ragdolls are cached and refreshed on a staggered schedule. */
+ * Positions are sent as integer centimetres, angles as milliradians. Every standing fighter is
+ * self-contained. Stationary ragdolls are cached and refreshed on a staggered schedule. */
 (function(host){
   'use strict';
   const T=host.THREE,VERSION=6,MAX_EVENTS=96,STRIDE=32,PROP_BITS=30;
@@ -103,8 +103,41 @@
         prev.frame=c.frame;
         if(++prev.age>=3&&delta&&(slot+c.frame)%20!==0){actors.push(slot);return}
       }else c.cache[slot]={row,frame:c.frame,age:0};
-    }else c.cache[slot]=null;
+    }else{
+      c.cache[slot]=null;
+      // On a neutral animation tail the combat ID also equals the slot.
+      // A null ID explicitly tags this short form. Never infer defaults
+      // from truncated rows or a previous frame. Keep pose precision intact.
+      if(delta&&row[2]===slot&&row[11]===0&&row[12]===0&&row[13]===0&&
+        row[14]===-1&&row[15]===0&&row[16]===0&&row[17]===0){
+        row.length=11;row[2]=null;
+      }
+    }
     actors.push(row);
+  }
+  // Every delta still carries the entire structural mask. Repeated intact
+  // or collapsed spans travel as z<count>. or x<count>. respectively.
+  // Keep the original on dense masks. Only recompute when the map changes.
+  function packMask(c,mask){
+    if(c.mask!==mask){
+      c.mask=mask;
+      const packed='~'+mask.replace(/0{5,}|f{5,}/g,run=>(run[0]==='0'?'z':'x')+run.length+'.');
+      c.packed=packed.length<mask.length?packed:mask;
+    }
+    return c.packed;
+  }
+  function unpackMask(s,size){
+    // Bound all allocations by the local map, never a network-supplied size.
+    if(s.length>=size)return null;
+    let spare=size-(s.length-1);
+    const mask=s.slice(1).replace(/([zx])([1-9]\d{0,4})\./g,(token,kind,count)=>{
+      const n=Number(count);
+      if(n<5||n-token.length>spare){spare=-1;return ''}
+      spare-=n-token.length;
+      return (kind==='z'?'0':'f').repeat(n);
+    });
+    // world.validScene still checks every hex digit and the final padding.
+    return spare===0?mask:null;
   }
   // Panel wounds and broken floor cells are cumulative. Send a changed row
   // immediately and repeat it for three ticks. Stagger older rows across ten
@@ -113,6 +146,7 @@
   function scenePacket(c,world,delta){
     const packet=world.sceneFrame();
     if(!delta)return packet;
+    if(typeof packet[5]==='string')packet[5]=packMask(c,packet[5]);
     const t=c.frame;
     packet[1]=packet[1].filter(row=>{
       const id=row[0];
@@ -530,6 +564,8 @@
       }
     }
     const cached=new Array(incoming.length),refs=new Uint8Array(incoming.length);
+    const maskSize=world.sceneFrame?.()?.[5]?.length||0;
+    let maskKey=null,maskValue=null;
     function apply(frame){
       if(disposed||!frame||!list(frame.a,cached.length))return false;
       // Only resolve numeric references to a previously validated ragdoll.
@@ -543,10 +579,23 @@
         if(reference){
           row=cached[id];
           if(!row)continue;
+        }else if(Array.isArray(row)&&row.length===11&&row[2]===null){
+          row=row.slice();row[2]=id;
+          row.push(0,0,0,-1,0,0,0);
         }
         rows.push(row);
       }
       frame={...frame,a:rows};
+      const key=frame.w?.[5];
+      if(typeof key==='string'&&key[0]==='~'){
+        if(!Array.isArray(frame.w)||frame.w.length!==6)return false;
+        if(key!==maskKey){
+          const mask=unpackMask(key,maskSize);
+          if(!mask)return false;
+          maskKey=key;maskValue=mask;
+        }
+        frame.w=frame.w.slice();frame.w[5]=maskValue;
+      }
       if(!prepareStage()||!valid(frame,last,maxProp,level,total,recipes,incoming,projectiles,cues,swords.length)||
           !world.validScene(frame.w)||!validFronts(frame.f)||hazards&&!hazards.valid(frame.z))return false;
       wanted.fill(0);

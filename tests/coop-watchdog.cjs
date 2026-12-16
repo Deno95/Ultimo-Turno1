@@ -105,7 +105,7 @@ async function match(online=true){
    assert.equal(p.restored,1);
    assert.equal(p.link.paused,paused);
   }
-  if(paused){assert(a.link.setPaused(false));flush()}
+  if(paused){assert(!a.link.setPaused(false));assert(b.link.setPaused(false));flush()}
   const n=a.inputs,m=b.frames;
   play(24000);healthy();
   assert(a.inputs>n&&b.frames>m);

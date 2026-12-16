@@ -4,7 +4,7 @@
  'use strict';
  // Game and resume protocols have different lifetimes. Negotiate the game
  // first so an older client cannot enter a map with different collision rules.
- const VERSION='UT/2.5/10',INTERNET='UT/2.6.1/11',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
+ const VERSION='UT/2.6.2/12',INTERNET='UT/2.6.2/13',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
  // Standalone WebViews and tests can establish a link before loading Three.
  const quotas=[12,24,36,42,48,54,60,66,72,72,77,82,86];
  const quota=(level,variant,count)=>host.ArcCombat?.coopQuota?.(level,variant,count)??
@@ -79,6 +79,12 @@
  const peer=seat=>({seat,connected:false,hello:false,transportReady:false,ready:false,
   incoming:0,lastReceived:0,lastSent:0,lastGame:0,blocked:null,retry:null,pending:[],recovery:null});
  const frozen=s=>s.peers.some(p=>p.recovery);
+ // Manual pause belongs to one seat. Recovery can additionally hold the
+ // whole team while a different channel is being repaired by the host.
+ const recovering=s=>s.remoteHold||frozen(s);
+ const paused=s=>s.pauseOwner!==null||recovering(s);
+ const mine=s=>s.pauseOwner!==null&&s.pauseOwner===s.seat;
+ const canResume=s=>s.phase==='live'&&mine(s)&&!recovering(s)&&s.pauseDeadline===Infinity;
  const ready=s=>s.peers.every(p=>p.ready);
  const refresh=s=>{for(const p of s.peers)p.lastGame=now()};
  let recipient=null;
@@ -102,7 +108,7 @@
    clearInterval(s.timer);
    for(const p of s.peers)clearTimeout(p.retry);
    try{s.lan.close()}catch(_){}
-   if(frozen(s))cb.status?.('restored',{phase:s.phase,paused:s.paused});
+   if(frozen(s))cb.status?.('restored',{phase:s.phase,paused:paused(s)});
   }
   function stop(s,message){
    if(session!==s)return false;
@@ -185,7 +191,8 @@
      continue;
     }
     const silent=s.phase!=='loading'&&t-p.lastReceived>20000;
-    const stalled=s.phase==='live'&&!frozen(s)&&(!s.paused&&t-p.lastGame>20000||t>s.pauseDeadline);
+    const stalled=s.phase==='live'&&!frozen(s)&&(!paused(s)&&t-p.lastGame>20000||
+     t>s.pauseDeadline||s.remoteHold&&t>s.holdDeadline);
     if(silent||stalled||s.online&&p.blocked!==null&&t-p.blocked>=3000){
      recover(s,p);continue;
     }
@@ -205,7 +212,7 @@
   async function load(s,continuing){
    try{
     const round=s.round;
-    s.localReady=s.paused=s.nextQueued=false;
+    s.localReady=s.nextQueued=false;resetPause(s);
     for(const p of s.peers)p.ready=false;
     s.phase='loading';s.deadline=now()+90000;
     const mate=s.roster[s.host?1:0];
@@ -221,13 +228,39 @@
     if(session===s)loading(s);
    }catch(_){stop(s,'Caricamento co-op non riuscito. Riprova.')}
   }
-  function pause(s,on){
-   s.pauseDeadline=Infinity;
-   if(s.paused===on)return true;
-   s.paused=on;
+  function resetPause(s){
+   s.pauseOwner=null;s.pauseRevision=0;s.remoteHold=false;s.pauseDeadline=s.holdDeadline=Infinity;
+  }
+  function showPause(s){
+   if(session===s)cb.pause?.(paused(s),{owner:s.pauseOwner,mine:mine(s),canResume:canResume(s),recovering:recovering(s)});
+  }
+  function broadcastPause(s,p=null){
+   return send(s,'pause',[s.pauseOwner,s.pauseRevision,frozen(s)],true,p);
+  }
+  // The host serializes crossed requests. Pick the authenticated sender
+  // from its wire, never from a guest-supplied identity. The revision
+  // prevents a delayed request from reacquiring a pause already released.
+  function requestPause(s,on,revision,p=null){
+   const seat=p?p.seat:0;
+   if(frozen(s)||revision!==s.pauseRevision||(on?s.pauseOwner!==null:s.pauseOwner!==seat)){
+    if(p)broadcastPause(s,p);
+    return false;
+   }
+   s.pauseOwner=on?seat:null;s.pauseRevision++;
    if(!on)refresh(s);
-   if(s.host&&!send(s,'pause',on))return false;
-   cb.pause?.(on);return true;
+   if(!broadcastPause(s))return false;
+   showPause(s);return true;
+  }
+  function acceptOwner(s,owner,revision){
+   if(owner!==null&&!rank(owner,s.count-1)||!Number.isSafeInteger(revision)||revision<s.pauseRevision||
+      (owner!==null)!==(revision%2===1)||revision===s.pauseRevision&&s.pauseOwner!==owner)return false;
+   s.pauseOwner=owner;s.pauseRevision=revision;
+   return true;
+  }
+  function hold(s,on){
+   s.remoteHold=on;
+   // A missing release must not leave a healthy socket paused indefinitely.
+   s.holdDeadline=on?now()+35000:Infinity;
   }
   function validResult(s,won,stats){
    const total=quota(s.level,s.variant,s.count);
@@ -244,7 +277,7 @@
     stats.reduce((sum,r)=>sum+r.personalKills,0)!==stats[0].kills)return stop(s,INVALID);
    s.result=[won,stats];
    s.phase=won&&s.level===quotas.length?'complete':'result';
-   s.won=won;s.paused=s.localReady=s.votesReady=false;
+   s.won=won;s.localReady=s.votesReady=false;resetPause(s);
    for(const p of s.peers)p.ready=false;
    if(s.host)send(s,'end',s.result);
    if(session!==s)return false;
@@ -306,8 +339,8 @@
    const until=Math.min(p.recovery?.until??Infinity,now()+remaining);
    p.recovery={until,step:'waiting'};
    if(first&&s.phase==='live'){
-    if(s.host)send(s,'pause',true);
-    cb.pause?.(true);
+    if(s.host)broadcastPause(s);
+    showPause(s);
    }
    countdown(s);
   }
@@ -316,7 +349,8 @@
    p.recovery.step='sync';
    p.recovery.readySent=s.localReady;
    if(!s.host)return;
-   const state={phase:s.phase,level:s.level,seed:s.seed,paused:s.paused,ready:s.localReady,
+   const state={phase:s.phase,level:s.level,seed:s.seed,paused:s.pauseOwner!==null,ready:s.localReady,
+     pauseOwner:s.pauseOwner,pauseRevision:s.pauseRevision,
      saw:s.roster.map(m=>m.saw)};
    if(s.phase==='live'){
     state.frame=cb.snapshot?.();
@@ -330,11 +364,11 @@
    p.lastGame=p.lastReceived=now();s.pauseDeadline=Infinity;
    if(notify)send(s,'ready',null,true,p);
    if(frozen(s))return;
-   cb.status?.('restored',{phase:s.phase,paused:s.paused});
+   cb.status?.('restored',{phase:s.phase,paused:paused(s)});
    if(s.phase==='live'){
     refresh(s);
-    if(s.host)for(const other of s.peers)if(other!==p)send(s,'pause',s.paused,true,other);
-    cb.pause?.(s.paused);
+    if(s.host)for(const other of s.peers)if(other!==p)broadcastPause(s,other);
+    showPause(s);
    }else if(s.phase==='loading'){
     s.deadline=now()+90000;
     loading(s);
@@ -354,7 +388,7 @@
     return;
    }
    if(key==='syncGo'&&r.step==='ack'&&round===s.round&&typeof data==='boolean'){
-    if(data&&s.phase==='live')s.paused=true;
+    if(s.phase==='live')hold(s,data);
     return release(s,p);
    }
    if(key!=='syncState'||r.step!=='sync'||!record(data)||!safe(data)||
@@ -365,9 +399,9 @@
    }
    if(round!==s.round||data.level!==s.level||data.seed!==s.seed)return stop(s,INVALID);
    if(data.phase==='live'){
-    if(s.phase==='loading'&&s.localReady){begin(s);cb.pause?.(true)}
+    if(data.paused!==(data.pauseOwner!==null)||!acceptOwner(s,data.pauseOwner,data.pauseRevision))return stop(s,INVALID);
+    if(s.phase==='loading'&&s.localReady){begin(s);showPause(s)}
     if(s.phase!=='live'||!record(data.frame)||cb.frame?.(data.frame,true)!==true)return stop(s,INVALID);
-    s.paused=data.paused;
    }else if(data.phase==='result'||data.phase==='complete'){
     if(!Array.isArray(data.result)||data.result.length!==2)return stop(s,INVALID);
     if(s.phase==='live'&&!finish(s,...data.result))return;
@@ -467,10 +501,18 @@
     return stop(s,INVALID);
    }
    if(s.phase!=='live')return stop(s,INVALID);
-   if(key===(s.host?'askPause':'pause')&&typeof data==='boolean'){
-    if(s.host&&(frozen(s)||s.paused===data))send(s,'pause',frozen(s)||s.paused,true,p);
-    else if(!s.host&&s.paused===data){s.pauseDeadline=Infinity;cb.pause?.(data)}
-    else pause(s,data);
+   if(s.host&&key==='askPause'&&Array.isArray(data)&&data.length===2&&
+      typeof data[0]==='boolean'&&Number.isSafeInteger(data[1])&&data[1]>=0){
+    requestPause(s,data[0],data[1],p);return;
+   }
+   if(!s.host&&key==='pause'&&Array.isArray(data)&&data.length===3&&typeof data[2]==='boolean'){
+    const update=data[0]!==s.pauseOwner||data[2]!==s.remoteHold||s.pauseDeadline!==Infinity;
+    if(!acceptOwner(s,data[0],data[1]))return stop(s,INVALID);
+    hold(s,data[2]);s.pauseDeadline=Infinity;
+    if(update){
+     if(!paused(s))refresh(s);
+     showPause(s);
+    }
     return;
    }
    if(!s.host&&key==='end'&&Array.isArray(data)&&data.length===2){
@@ -479,13 +521,13 @@
    // The transport identifies the source. Never accept a player index in an
    // input, or let a connected guest submit a frame or a score to the host.
    if(s.host&&key==='input'&&controls(data)){
-    if(s.paused||frozen(s))return;
+    if(paused(s))return;
     if(cb.input?.(data,p.seat)===false)return stop(s,INVALID);
     p.lastGame=p.lastReceived;
     return;
    }
    if(!s.host&&key==='frame'&&record(data)&&safe(data)){
-    if(s.paused)return;
+    if(paused(s))return;
     if(cb.frame?.(data)===false)return stop(s,INVALID);
     p.lastGame=p.lastReceived;
     return;
@@ -541,7 +583,7 @@
     variant:host.ArcCombat?.variant==='B'?'B':'A',result:null,count,multi,seat:leader?0:1,
     localSaw:local.saw,roster:[local],peers:Array.from({length:count-1},(_,i)=>peer(i+1)),
     codes:Array(online?count-1:1).fill(null),ip,
-    level:leader?level:0,round:1,phase:'opening',localReady:false,paused:false,
+    level:leader?level:0,round:1,phase:'opening',localReady:false,pauseOwner:null,pauseRevision:0,remoteHold:false,
     outgoing:0,deadline:now()+(online?90000:leader?600000:16000),receive,leave};
    try{
     s.timer=setInterval(()=>heartbeat(s),1000);
@@ -558,23 +600,29 @@
    get active(){return !!session?.peers.every(p=>p.connected)},
    get isHost(){return !!session?.host},
    get playing(){return session?.phase==='live'},
-   get paused(){return !!session&&(session.paused||frozen(session))},
+   get paused(){return !!session&&paused(session)},
+   get seat(){return session?.seat??null},
+   get pauseOwner(){return session?.pauseOwner??null},
+   get recovering(){return !!session&&recovering(session)},
+   get canResume(){return !!session&&canResume(session)},
    sendInput(value){
     const s=session;
-    return !!(s?.phase==='live'&&!s.host&&!s.paused&&!frozen(s)&&controls(value)&&send(s,'input',value,false));
+    return !!(s?.phase==='live'&&!s.host&&!paused(s)&&controls(value)&&send(s,'input',value,false));
    },
    sendFrame(value){
     const s=session;
-    return !!(s?.phase==='live'&&s.host&&!s.paused&&!frozen(s)&&record(value)&&send(s,'frame',value,false));
+    return !!(s?.phase==='live'&&s.host&&!paused(s)&&record(value)&&send(s,'frame',value,false));
    },
    setPaused(on){
     const s=session;
-    if(s?.phase!=='live'||typeof on!=='boolean'||frozen(s))return false;
-    if(s.paused===on)return true;
-    if(s.host)return pause(s,on);
+    if(s?.phase!=='live'||typeof on!=='boolean'||recovering(s))return false;
+    if(s.pauseOwner!==null&&!mine(s))return false;
+    if(on===mine(s))return s.pauseDeadline===Infinity;
+    if(s.host)return requestPause(s,on,s.pauseRevision);
     if(s.pauseDeadline!==Infinity)return true;
     s.pauseDeadline=now()+20000;
-    return send(s,'askPause',on);
+    if(send(s,'askPause',[on,s.pauseRevision]))return true;
+    s.pauseDeadline=Infinity;return false;
    },
    end(won,stats){
     const s=session;

@@ -338,3 +338,33 @@ ui.checkpoint(8,false);
 assert.match($('banner').textContent,/Salvataggio non riuscito/);
 assert.match($('banner').textContent,/Centro dati/);
 console.log('PASS: all campaign checkpoints, locked progress, HUD, loading, finale, co-op routing and save notice.');
+
+// Visible telemetry is restricted to Internet sessions. The pause menu
+// reflects the owner's acknowledgement, never a local guess.
+for(const [rtt,state] of [[0,'waiting'],[78,'good'],[146,'fair'],[257,'slow']]){
+ window.UTRelay.stats=()=>({connections:3,ready:3,server:false,rtt,resumes:0});
+ t+=1000;ui.updateHUD({});
+ assert.equal($('netQuality').hidden,false);
+ assert.equal($('netQuality').dataset.quality,state);
+ assert.equal($('netTime').textContent,rtt?rtt+' ms':'—');
+}
+ui.openPause(true);
+assert($('resumeBtn').disabled&&$('backBtn').disabled);
+ui.confirmPause({owner:1,mine:false,canResume:false,recovering:false});
+assert.match($('pauseInfo').textContent,/Messo in pausa dall’altro giocatore/);
+assert.match($('pauseNetwork').textContent,/Risposta più lenta 257 ms · Riserva pronta/);
+assert($('resumeBtn').disabled&&$('backBtn').disabled);
+assert.equal(ui.back(),true);
+assert.equal(ui.screen,'pause');
+ui.confirmPause({owner:0,mine:true,canResume:false,recovering:true});
+assert($('resumeBtn').disabled);
+ui.confirmPause({owner:0,mine:true,canResume:true,recovering:false});
+assert(!$('resumeBtn').disabled&&!$('backBtn').disabled);
+assert.match($('pauseInfo').textContent,/Solo tu/);
+ui.confirmPause({pendingResume:true});
+assert($('resumeBtn').disabled);
+window.UTRelay.stats=()=>null;
+ui.showGame();
+assert.equal($('netQuality').hidden,true);
+ui.openMenu();assert(!$('backBtn').disabled);
+console.log('PASS: shared pause owner, remote notice, recovery lock, Internet RTT and LAN.');

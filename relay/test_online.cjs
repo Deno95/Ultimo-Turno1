@@ -154,8 +154,8 @@ async function run(){
   assert(b.link.setPaused(true));
   await until(()=>a.link.paused&&b.link.paused,'guest pause');
   assert(!b.link.sendInput(inputs[0])&&!a.link.sendFrame(frames[0]));
-  assert(a.link.setPaused(false));
-  await until(()=>!b.link.paused,'host resume');
+  assert(!a.link.setPaused(false));assert(b.link.setPaused(false));
+  await until(()=>!b.link.paused&&!a.link.paused,'guest resume');
   assert.deepEqual(a.pauses,[true,false]);assert.deepEqual(b.pauses,a.pauses);
   const stats={kills:12,score:0,level:1,mode:'coop',personalKills:8,mateKills:4,rescues:2,mateRescues:1};
   const mirrored=r=>({...r,personalKills:r.mateKills,mateKills:r.personalKills,rescues:r.mateRescues,mateRescues:r.rescues});
@@ -306,7 +306,8 @@ async function squad(peers,count){
  a.inputs.forEach((v,i)=>assert.deepEqual(v,input(a.seats[i])));
  assert(team[2].link.setPaused(true));
  await until(()=>team.every(p=>p.link.paused),'remote pause');
- assert(a.link.setPaused(false));await until(()=>team.every(p=>!p.link.paused),'resume all');
+ assert(!a.link.setPaused(false));assert(team[2].link.setPaused(false));
+ await until(()=>team.every(p=>!p.link.paused),'resume all');
  // Healthy channels pause together; the affected one receives a full snapshot.
  team[1].socket.close();
  await until(()=>team.every(p=>p.link.paused),'temporary network outage');

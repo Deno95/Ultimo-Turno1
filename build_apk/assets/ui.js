@@ -253,6 +253,7 @@
    clearTimeout(pickupTimer);$('pickupMessage').hidden=true
   }
   if(s!=='play'&&s!=='pause'&&s!=='store'){clearTimeout(bannerTimer);bannerTimer=0;bannerQueue.length=0;$('banner').hidden=true}
+  $('backBtn').disabled=false;
   screen=s;document.body.dataset.screen=s;
   const hideMenu=s==='play'||s==='loading'||s==='interlude'||s==='boot';
   $('homeView').hidden=s!=='home';$('menuRoot').hidden=hideMenu;$('panelView').hidden=s==='home'||hideMenu;$('hud').hidden=s!=='play';
@@ -622,8 +623,29 @@
   $('reviveBar').style.transform='scaleX('+fraction+')'
   textIf('reviveSeconds','Resta vicino · '+Math.max(.1,2*(1-fraction)).toFixed(1).replace('.',',')+' s');
  }
+ // RTT is a recent transport acknowledgement, not a graphics measurement.
+ // The host sees the slowest participant. LAN has no relay telemetry.
+ let nextNetworkRead=0;
+ function networkHUD(coop){
+  const badge=$('netQuality'),button=$('pauseBtn'),time=performance.now();
+  if(coop&&time<nextNetworkRead)return;
+  nextNetworkRead=coop?time+650:0;
+  const stats=coop&&window.UTRelay?.stats?.();
+  if(!stats){
+   if(!badge.hidden){badge.hidden=true;button.classList.remove('hasNetwork');button.setAttribute('aria-label','Pausa')}
+   return
+  }
+  const ms=Math.round(stats.rtt||0);
+  const state=!ms?'waiting':ms<=100?'good':ms<=200?'fair':'slow';
+  const label=!ms?'Misurazione':state==='good'?'Risposta rapida':state==='fair'?'Risposta discreta':'Risposta lenta';
+  badge.hidden=false;button.classList.add('hasNetwork');
+  badge.dataset.quality=state;
+  textIf('netTime',ms>0?(ms>999?'>999':ms)+' ms':'—');
+  button.setAttribute('aria-label','Pausa · '+label+(ms>0?' · '+ms+' ms':'')+(stats.connections>1?' · collegamento più lento':''))
+ }
  function coopHUD(){
   const coop=game.mode==='coop',meter=$('mateMeter');
+  networkHUD(coop);
   if(meter.hidden===coop){
    $('hud').classList.toggle('coop',coop);
    meter.hidden=!coop;
@@ -902,7 +924,7 @@
   $('loadingWorld').textContent=c?.title||datasets[kind][0];
   setScreen('loading')
  }
- function showGame(){setScreen('play');closeArms();updateHUD(game)}
+ function showGame(){nextNetworkRead=0;setScreen('play');closeArms();updateHUD(game)}
  function closeOffer(){if(buyFrom==='pause')openPause();else heroPanel()}
  function openCreator(){
   if(screen!=='heroOffer'||window.ArcEconomy.ownsHero('custom'))return;
@@ -1097,11 +1119,30 @@
   heroRoster=list.map(copy);
   renderHeroes()
  }
- function confirmPause(){
+ function confirmPause(detail={}){
   if(screen!=='pause'||game.mode!=='coop')return;
-  $('pageTitle').textContent='Pausa condivisa';
-  $('pauseInfo').textContent='La partita è in pausa per tutti. Se esci, la stanza si chiude.';
-  $('resumeBtn').disabled=false
+  const note=$('pauseInfo'),go=$('resumeBtn'),back=$('backBtn');
+  const lock=!!(detail.pending||detail.pendingResume||detail.recovering||detail.canResume===false||detail.mine===false);
+  go.disabled=back.disabled=lock;
+  back.setAttribute('aria-label',lock?'Ripresa in attesa':'Riprendi');
+  const remote=!detail.pending&&!detail.pendingResume&&!detail.recovering&&detail.mine===false;
+  const team=(game.team?.length||0)>2;
+  const message=detail.recovering?'Un giocatore si sta ricollegando. Attendi la sincronizzazione.':
+   detail.pendingResume?'Ripresa in corso. Attendi la conferma della squadra.':
+   detail.pending?'In attesa della conferma della squadra.':
+   remote?'Messo in pausa dall’altro giocatore. '+
+    (team&&Number.isInteger(detail.owner)?'Riprende il giocatore '+(detail.owner+1)+'.':'Attendi che riprenda la partita.'):
+   'Hai messo in pausa la partita per tutti. Solo tu puoi riprenderla.';
+  textIf('pageTitle',detail.recovering?'Riconnessione':detail.pending?'Pausa richiesta':'Pausa condivisa');
+  note.classList.toggle('remotePause',remote);
+  note.textContent=message;
+  const stats=window.UTRelay?.stats?.(),info=$('pauseNetwork');
+  if(info&&stats){
+   const elapsed=stats.rtt>0?' · '+(stats.connections>1?'Risposta più lenta ':'Risposta ')+stats.rtt+' ms':'';
+   const recovery=stats.server?'Rientro via server':stats.ready===stats.connections?'Riserva pronta':'Riserva '+stats.ready+'/'+stats.connections;
+   const drops=stats.resumes?' · Riconnessioni '+stats.resumes:'';
+   info.textContent='Internet'+elapsed+' · '+recovery+drops;
+  }
  }
  function pauseFooter(coop,pending){
   const leave=button(coop?'Lascia la stanza':'Menu principale','soft',()=>{
@@ -1115,7 +1156,7 @@
   foot().append(leave);
   const go=footer('Riprendi',resume,'resumeBtn');go.append(icon('play'));go.disabled=!!pending
  }
- function openPause(pending=false){
+ function openPause(pending=false,detail){
   if(game.trial){
    panel('pause','Prova di Skanderbeg');
    body().append(el('p','sceneNote','Prova gratuita · '+Math.ceil(game.trialSeconds??45)+' s rimasti. '+waveTip(0)));
@@ -1127,19 +1168,11 @@
    panel('pause',pending?'Pausa richiesta':'Pausa condivisa');
    const team=el('div','stageCard sceneNote');
    team.append(el('strong','',coopTitle(game.level)),el('p','sceneNote',game.team?.length>2?game.team.map(p=>'G'+(p.seat+1)+' · '+p.name+' · '+Math.ceil(p.hp)+' HP').join('   /   '):game.mateName+(gunNames[game.mateWeapon]?' · '+gunNames[game.mateWeapon]:'')));
-   const network=window.UTRelay?.stats?.();
-   if(network){
-    const elapsed=network.rtt>0?' · Risposta '+network.rtt+' ms':'';
-    const recovery=network.server?'Rientro via server':network.ready===network.connections?
-     'Riserva pronta':'Riserva '+network.ready+'/'+network.connections;
-    const drops=network.resumes?' · Riconnessioni '+network.resumes:'';
-    team.append(el('p','sceneNote','Internet'+elapsed+' · '+recovery+drops));
-   }
-   const note=el('p','sceneNote','In attesa della squadra. Puoi già lasciare la stanza.');
-   note.id='pauseInfo';note.setAttribute('role','status');
-   body().append(team,note);
+   const network=el('p','sceneNote');network.id='pauseNetwork';team.append(network);
+   const note=el('p','sceneNote');note.id='pauseInfo';note.setAttribute('role','status');
+   body().append(note,team,el('p','sceneNote','Se esci, la stanza si chiude per tutti.'));
    pauseFooter(true,pending);
-   if(!pending)confirmPause();
+   confirmPause(pending?{pending:true}:detail);
    return
   }
   panel('pause',game.mode==='tirana'?'Tirana · In pausa':'In pausa');
@@ -1297,7 +1330,11 @@
   }
   list.scrollTop=priorScroll
  }
- function resume(){if(game.mode!=='coop')showGame();cb.resume?.()}
+ function resume(){
+  if(game.mode==='coop'&&$('resumeBtn')?.disabled)return;
+  if(game.mode!=='coop')showGame();
+  cb.resume?.()
+ }
  const number=new Intl.NumberFormat('it-IT',{maximumFractionDigits:0});
  function warnSave(){
   const warning=el('p','saveWarning','Risultato non salvato su questo telefono. Controlla lo spazio disponibile e riprova.');
@@ -1414,7 +1451,7 @@
  }
  function back(){
   if(window.UTTouchLayout?.cancelEditor?.())return true;
-  if(!$('reconnect').hidden){leaveCoop();return true}
+  if(!$('reconnect').hidden)return true; // Leaving requires the explicit overlay action.
   if(screen==='customHero'){window.UTCustom.back();return true}
   if(document.body.dataset.story){cb.skipStory?.();return true}
   if(screen==='confirmExit'){openPause();return true}

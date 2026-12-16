@@ -1162,12 +1162,12 @@
     input(packet,seat){return combat?.input?.(packet,seat)},
     frame(packet,snap){return combat?.frame?.(packet,snap)},
     snapshot(){return combat?.snapshot?.()},
-    pause(on){
+    pause(on,detail){
       if(session?.mode!=='coop')return;
       combat?.reset();
       if(on){
-        if(section==='paused')ui.confirmPause();
-        else pauseLocal();
+        if(section==='paused')ui.confirmPause(detail);
+        else pauseLocal(false,detail);
       }
       else if(document.hidden||devicePaused)setTimeout(()=>{if(coopLink.playing)coopLink.setPaused(true)},0);
       else resumeLocal();
@@ -1439,13 +1439,14 @@
     if(section!=='paused')return;
     if(session?.mode!=='coop')return resumeLocal();
     if(!coopLink.playing)return connectionLost('Stanza non più attiva.');
-    if(coopLink.paused)coopLink.setPaused(false);
+    if(!coopLink.canResume)return;
+    if(coopLink.setPaused(false)&&section==='paused'&&!coopLink.canResume)ui.confirmPause({pendingResume:true});
   }
-  function pauseLocal(pending=false){
+  function pauseLocal(pending=false,detail){
     if(section!=='playing')return;
     section='paused';resetInput();acc=0;
     world?.direction?.pause();
-    ui.openPause(pending);
+    ui.openPause(pending,detail);
     voiceAttempt(()=>stopTauntAudio(true));voiceAttempt(stopZombieAudio);voiceAttempt(()=>stopAmbience(true));
   }
   function resumeLocal(){if(section!=='paused')return;

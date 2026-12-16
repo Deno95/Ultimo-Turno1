@@ -379,6 +379,31 @@ def paired_play(browser, origin):
         for page in [host, guest]:
             require(not page.evaluate("() => !!window.seenPrologue"), "Prologo in co-op")
 
+        # Pause ownership must match on the two screens, including Android Back.
+        for i, (who, other) in enumerate(((host, guest), (guest, host))):
+            tap(who, "#pauseBtn")
+            who.locator("#resumeBtn:enabled").wait_for()
+            other.locator("#resumeBtn:disabled").wait_for()
+            other.locator("#pauseInfo.remotePause").wait_for()
+            require("Messo in pausa dall’altro giocatore" in other.locator("#pauseInfo").text_content(),
+                    "Manca l’avviso della pausa remota")
+            require("Solo tu" in who.locator("#pauseInfo").text_content(), "Titolare della pausa errato")
+            require(other.locator("#backBtn").is_disabled(), "Indietro abilitato durante la pausa altrui")
+            require(not other.locator("#netQuality").is_visible(), "Indicatore Internet nella LAN")
+            for page in [who, other]:
+                require(page.evaluate("() => ArcGame.getSnapshot().view === 'paused'"), "Simulazione attiva")
+            other.evaluate("() => ArcUI.back()")
+            other.wait_for_timeout(450)
+            require(all(page.evaluate("() => ArcGame.getSnapshot().view === 'paused'") for page in [who,other]),
+                    "Ripresa non autorizzata")
+            if i == 0:
+                capture(other,"06-pausa-ospite","pause")
+            tap(who, "#resumeBtn")
+            for page in [who, other]:
+                page.locator("body[data-screen=play] #pauseBtn").wait_for()
+                require(page.evaluate("() => ArcGame.getSnapshot().view === 'playing'"),"Ripresa incompleta")
+        print("OK · Pausa condivisa, avviso e ripresa sia da host che ospite", flush=True)
+
 
 def check_upgrades(browser, origin):
     # A disposable profile confined to the loopback browser.

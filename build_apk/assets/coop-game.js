@@ -246,20 +246,88 @@
    m.rollProgress=p[8];m.rolling=p[8]>0;m.rollYaw=p[3];m.stamina=p[9];m.rollCooldown=p[10];m.sprinting=!!p[11];
    Object.assign(r.status,{hp:p[6],down:p[6]<=0,reloadProgress:p[7],reloading:p[7]>=0,slash:p[15],slashProgress:p[16],slashYaw:p[12],flaming:!!p[17]});
   }
-  function smooth(a,b,blend,predict=false){
-   let target=b;
-   // At most one sample of visual anticipation for the local guest. Probe
-   // collision from the latest confirmed position and never predict a fall.
-   // Neither game rules nor outgoing input can use the estimated location.
-   if(predict&&b.hp>0&&b.speed>.05&&!b.vy&&(!world.lift?.riding||world.lift.destroyed)&&!movement.rolling){
-    const t=Math.min(.05,age-lastPose,.18/b.speed);
-    target=world.move(b,b.vx*t,b.vz*t,.28,false);
-   }
+  function smooth(a,b,blend,position=null){
    if(Math.abs(b.x-a.x)+Math.abs(b.z-a.z)>1.9)blend=1;
-   a.x+=(target.x-a.x)*blend;a.y+=(target.y-a.y)*blend;a.z+=(target.z-a.z)*blend;
+   if(position){a.x=position.x;a.y=position.y;a.z=position.z}
+   else{a.x+=(b.x-a.x)*blend;a.y+=(b.y-a.y)*blend;a.z+=(b.z-a.z)*blend}
    a.yaw=short(a.yaw+short(b.yaw-a.yaw)*blend);
    a.vx=b.vx;a.vz=b.vz;a.speed=b.speed;a.hp=b.hp;a.vy=b.vy;
    a.currentFloorIndex=world.floorIndexAt(a.y);
+  }
+  // Only the guest's displayed body can lead the latest host pose. Keep a
+  // small ring of desired velocities, not positions. Each tick starts again
+  // from the confirmed pose, so input estimates can never accumulate drift.
+  const trail=authority?null:Array.from({length:32},()=>({dt:0,x:0,z:0,accel:0}));
+  const pace=(1+(player.heroBonus||0))*(1+.1*(player.boosts.speed||0));
+  let head=0,used=0,lag=0,measureAt=0,waitingPose=true;
+  function resetTrail(){
+   head=used=measureAt=lag=0;waitingPose=true;
+  }
+  function displayGuest(dt,controls,yaw){
+   const b=self.goal,blend=1-Math.exp(-dt*38),quiet=age-lastPose;
+   const riding=world.lift?.riding&&!world.lift.destroyed;
+   const frozen=waitingPose||link.paused||quiet>.15||b.hp<=0;
+   if(frozen||b.vy||movement.rolling||riding||
+      Math.abs(b.y-player.y)>.05||Math.abs(b.x-player.x)+Math.abs(b.z-player.z)>1.9){
+    used=0;
+    smooth(player,b,waitingPose||riding||b.hp<=0?1:blend);
+    if(frozen)player.vx=player.vz=player.speed=0;
+    return;
+   }
+   if(age>=measureAt){
+    const net=host.UTRelay?.stats?.();
+    const sample=net?clamp((net.rtt||100)/1000,.016,.4):.016;
+    lag=lag?lag+(sample-lag)*.35:sample;
+    measureAt=age+.25;
+   }
+   // Match the walking curve in advanceMotion, but never spend stamina,
+   // initiate a roll or simulate any interaction while looking ahead.
+   const ix=controls.x||0,iy=controls.y||0,len=Math.hypot(ix,iy);
+   if(len<=.06&&!b.speed&&!player.speed&&Math.abs(player.x-b.x)+Math.abs(player.z-b.z)<.001){
+    used=0;smooth(player,b,blend,b);return;
+   }
+   const side=len>.06?ix/len:0,forward=len>.06?iy/len:0;
+   const attack=view.slashProgress>=0;
+   const run=!attack&&(controls.sprint||controls.joystickEdge)&&movement.stamina>0;
+   const speed=len<=.06?0:pace*(attack?.52:run?1.42:1)*(2.1+forward*(forward>0?.75:.3))*
+    Math.pow((Math.min(1,len)-.06)/.94,1.28);
+   const s=Math.sin(yaw),c=Math.cos(yaw),next=trail[head];
+   next.dt=dt;next.accel=pace*(speed?8.8:12.5);
+   next.x=(s*forward-c*side)*speed;next.z=(c*forward+s*side)*speed;
+   head=(head+1)%trail.length;used=Math.min(trail.length,used+1);
+   let vx=b.vx,vz=b.vz,dx=0,dz=0;
+   // Input has no host timestamp. Estimate the unconfirmed window from the
+   // measured round trip and the age of the last state. Releasing the stick
+   // replays braking too, rather than extrapolating the last walking speed.
+   let skip=quiet+lag;
+   let i=head,steps=0;
+   while(steps<used&&skip>0){
+    i=(i+trail.length-1)%trail.length;skip-=trail[i].dt;steps++;
+   }
+   for(let j=0;j<steps;j++,i=(i+1)%trail.length){
+    const sample=trail[i],t=sample.dt+(j?0:Math.min(0,skip));
+    const ex=sample.x-vx,ez=sample.z-vz;
+    const w=Math.min(1,t*sample.accel/Math.max(.00001,Math.hypot(ex,ez)));
+    vx+=ex*w;vz+=ez*w;dx+=vx*t;dz+=vz*t;
+   }
+   // Sweep the entire blended correction from the authoritative position.
+   // world.move takes substeps, slides on walls and disallows ledge drops.
+   const limit=.75,lead=Math.min(1,limit/Math.max(.001,Math.hypot(dx,dz)));
+   const ox=player.x-b.x,oz=player.z-b.z;
+   dx=dx*lead-ox;dz=dz*lead-oz;
+   // Late packets can deliver several poses together. Ease away any excess
+   // error at walking speed plus a small catch-up allowance.
+   const stride=dt*(2.5+Math.max(b.speed,Math.hypot(vx,vz)));
+   const follow=Math.min(blend,stride/Math.max(.001,Math.hypot(dx,dz)));
+   dx=ox+dx*follow;dz=oz+dz*follow;
+   const distance=Math.hypot(dx,dz);
+   if(distance>limit){dx*=limit/distance;dz*=limit/distance}
+   const target=world.move(b,dx,dz,.28,false);
+   if(Math.abs(target.y-b.y)>.05){used=0;smooth(player,b,1);return}
+   smooth(player,b,blend,target);
+   if(Math.abs(target.x-b.x-dx)>.001)vx=0;
+   if(Math.abs(target.z-b.z-dz)>.001)vz=0;
+   player.vx=vx;player.vz=vz;player.speed=Math.hypot(vx,vz);
   }
   function frame(packet,snap=false){
    if(authority||!active||!packet||!Array.isArray(packet.poses)||!Array.isArray(packet.stats)||
@@ -274,7 +342,8 @@
     full.push(s);kills+=s.n[3];
    }
    if(kills!==full[0].n[2]||!replica.apply(packet.entities))return false;
-   lastPose=age;
+   if(snap||age-lastPose>.15)resetTrail();
+   waitingPose=false;lastPose=age;
    const wasFlaming=view.flaming,helping=view.down||peers.some(r=>r.p.hp<=0);
    for(const r of members){
     if(r===self)r.status=view;
@@ -312,9 +381,11 @@
      +!!tap,+!!requestedRoll,+!!requestedReload,scale(point.x),scale(point.y),scale(point.z),request]);
     if(!active)return;
     if(sent!==false){heldFire=!!tap;requestedReload=requestedRoll=tap=false;request=0}
+    else resetTrail();
    }
    const blend=1-Math.exp(-dt*25);
-   for(const r of members)smooth(r.p,r.goal,r===self?1-Math.exp(-dt*38):blend,r===self);
+   displayGuest(dt,controls,yaw);
+   for(const r of peers)smooth(r.p,r.goal,blend);
    world.update(dt,[player,...partners,...replica.actors()]);
    for(const r of peers){direct(r);animate(r,dt)}
    replica.update(dt);
@@ -407,7 +478,8 @@
   }
   return {
    guest:!authority,seat,partner,partners,mateActors,input,frame,hostStep,guestStep,update,guideRescue,snapshot,state,
-   reset(){heldFire=false;request=0;for(const r of peers){r.fireEdge=false;r.lastInput=-1;Object.assign(r.remote,emptyInput())}
+   reset(){if(!authority){resetTrail();smooth(player,self.goal,1)}
+    heldFire=false;request=0;for(const r of peers){r.fireEdge=false;r.lastInput=-1;Object.assign(r.remote,emptyInput())}
     requestedReload=requestedRoll=tap=false;sendClock=0},
    prepareStage(ms){return (game||replica).prepareStage(ms)},
    get mateActor(){return mateActors[0]},get liveRival(){return (game||replica).liveRival},

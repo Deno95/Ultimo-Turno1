@@ -148,7 +148,7 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   assert(b.link.setPaused(true));flush();
   assert(a.link.paused&&b.link.paused);assert(!b.link.sendInput(controls(0))&&!a.link.sendFrame({}));
   for(let i=0;i<10;i++){advance(4000);flush()}
-  assert(a.link.setPaused(false));flush();
+  assert(!a.link.setPaused(false));assert(b.link.setPaused(false));flush();
   for(const p of [a,b])assert.deepEqual(p.entries('pause'),[['pause',true],['pause',false]]);
   a.blocked=1;
   assert(!a.link.sendFrame({x:1}));assert(a.link.sendFrame({x:2}));flush();
@@ -238,11 +238,11 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   }
   shut();
  }
- for(const legacy of ['UT/2.4/9','UT/2.3/8','UT/2.2/7','UT/2.0/5']){
+ for(const legacy of ['UT/2.5/10','UT/2.4/9','UT/2.3/8','UT/2.2/7','UT/2.0/5']){
   const {a,b,connect,queue,flush,shut}=pair();
   connect();
   const p=JSON.parse(queue[0][1]);
-  assert.equal(p[2][0],'UT/2.5/10');
+  assert.equal(p[2][0],'UT/2.6.2/12');
   p[2][0]=legacy;queue[0][1]=JSON.stringify(p);
   flush();assert(!b.link.active&&!b.entries('load').length);
   assert.match(b.entries('closed')[0][1],/incompatibili/);
@@ -275,7 +275,7 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   const {a,b,live,flush,advance,shut}=pair(true);
   await live();a.blocked=2;a.link.setPaused(true);assert(!b.link.paused);
   advance(100);flush();assert(a.link.paused&&b.link.paused);
-  b.link.setPaused(false);flush();assert(!a.link.paused&&!b.link.paused);
+  assert(!b.link.setPaused(false));assert(a.link.setPaused(false));flush();assert(!a.link.paused&&!b.link.paused);
   a.link.sendFrame({x:'€'.repeat(48000)});assert(!a.link.active);shut();
  }
  {
@@ -392,7 +392,7 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
    await live();assert(b.link.setPaused(true));flush();
    for(let j=0;j<8;j++){advance(4000);flush()}
    assert(a.link.active&&b.link.active);
-   assert(a.link.setPaused(false));flush();
+   assert(!a.link.setPaused(false));assert(b.link.setPaused(false));flush();
    for(let j=0;j<12;j++){
     advance(3000);assert(a.link.sendFrame({tick:j}));assert(b.link.sendInput(controls(.2)));flush();
    }
@@ -401,7 +401,7 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   for(const on of [true,false]){
    const {a,b,live,advance,queue,flush,shut}=pair(online);
    await live();
-   if(!on){assert(a.link.setPaused(true));flush()}
+   if(!on){assert(b.link.setPaused(true));flush()}
    assert(b.link.setPaused(on)&&b.link.setPaused(on));
    assert.equal(queue.length,1);queue.shift(); // no acknowledgement
    for(let j=0;j<5;j++){
@@ -594,7 +594,7 @@ async function campaign(){
    }
    if(i===90){
     b.link.setPaused(true);flush();assert(a.link.paused&&b.link.paused);
-    a.link.setPaused(false);flush();assert(!a.link.paused&&!b.link.paused);
+    assert(!a.link.setPaused(false));assert(b.link.setPaused(false));flush();assert(!a.link.paused&&!b.link.paused);
    }
    if(i===95&&prop)w.breakProp(prop.id);
    if(i===110&&!process.argv.includes('--lan')){
@@ -795,7 +795,7 @@ async function squadLAN(count){
   for(const [i,p] of all.entries())if(i)assert.deepEqual(p.frames,i===1?[2]:[1,2]);
   assert(all.at(-1).link.setPaused(true));flush();
   assert(all.every(p=>p.link.paused));
-  assert(a.link.setPaused(false));flush();
+  assert(!a.link.setPaused(false));assert(all.at(-1).link.setPaused(false));flush();
   const result=all.map((p,i)=>({...outcome(4,false),kills:count,personalKills:1,mateKills:count-1}));
   assert(a.link.end(false,result));flush();
   for(const [i,p] of all.entries())assert.deepEqual(p.results,[[false,result[i]]]);
