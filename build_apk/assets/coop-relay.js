@@ -79,7 +79,9 @@
    closeOne(r);
    if(busy){
     if(!r.local&&r.paired)offer=null;
-    dial(Math.min(5500,480*2**tries));
+    // Losing the local listener at the same time as the primary must
+    // not reschedule the reverse call ahead of the other seats.
+    if(!r.local||r.verified)dial(Math.min(5500,480*2**tries));
    }else{
     arm(listenDelay);
     listenDelay=Math.min(30000,listenDelay*2);
@@ -119,6 +121,9 @@
       }
       return;
      }
+     if(local&&m?.event==='error'&&/troppi tentativi/i.test(m.message)){
+      listenDelay=61000;return lost(r);
+     }
      if(!local&&m?.event==='error'&&/stanza (inesistente|scaduta|già occupata)/i.test(m.message)){
       offer=null;return lost(r);
      }
@@ -147,7 +152,9 @@
     else lost(r);
    };
   }
-  arm();
+  // Recovery of live seats takes priority over replenishing reserves.
+  // Three returning pairs can share the same NAT and admission budget.
+  arm(s.resumes&&s.count>2?8000:400);
   return {stop,rescue,ready:()=>!!(incoming?.waiting&&offer),accept(m){
    if(!usable()||busy||m.length!==4||!codeOK(m[1])||!proof(m[2])||!proof(m[3])||m[2]===m[3])return;
    offer={code:m[1],dial:m[2],answer:m[3]};
@@ -331,7 +338,7 @@
    event(s,msg);
   }
   return {
-   playing(){if(active){active.live=true;enable(active)}},
+   playing(count){if(active){active.live=true;active.count=count;enable(active)}},
    stats(){
     const s=active;
     return s?.live?{server:!!s.ticket,ready:!!s.ticket||!!s.reserve?.ready(),
@@ -367,7 +374,7 @@
   return true;
  }
  host.UTRelay={
-  playing:()=>channels.forEach(c=>c.playing()),
+  playing:(count)=>channels.forEach(c=>c.playing(count)),
   stats(){
    const links=channels.map(c=>c.stats()).filter(Boolean);
    if(!links.length)return null;

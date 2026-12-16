@@ -195,7 +195,7 @@
   function begin(s){
    s.phase='live';s.deadline=s.pauseDeadline=Infinity;refresh(s);
    if(s.host&&!send(s,'go'))return;
-   if(s.online)s.lan.playing?.();
+   if(s.online)s.lan.playing?.(s.count);
    cb.begin?.();
   }
   function loading(s){
