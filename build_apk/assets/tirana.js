@@ -100,7 +100,8 @@ function atlas(T){
   }else if(tile===8||tile===9){
    box(0,0,S,S,'#dfd7c8');glass(17,63,222,175,3,tile===8);
    box(9,7,238,49,tile===8?'#994033':'#22434d');
-   for(let x=38;x<207;){const w=7+rand()*12;box(x,21+rand()*5,w,13+rand()*8,'#fdeec8');x+=w+5}
+   g.font='bold 27px sans-serif';g.textAlign='center';g.fillStyle='#fff7e2';
+   g.fillText(tile===8?'FURRË BUKE':'KAFE',128,42,210);
    box(9,56,238,7,'#453932');shade(11,62,234,26,'#3517168f','#00000000');
   }else if(tile===10||tile===11||tile===12){
    const w=tile===12?16:tile===10?64:32,h=tile===12?32:tile===10?32:16;
@@ -609,7 +610,7 @@ function create(scene,options={}){
   });
   return result;
  }
- const streetName=p=>nearestStreet(p.x,p.z).name;
+ const streetName=p=>forecourt&&sq(p.x)+sq(p.z)<56*56?'Kuvendi i Shqipërisë':nearestStreet(p.x,p.z).name;
  function junction(s,x,z,r=1){
   return nearRoads(x,z,19+r,t=>t.road!==s.road&&sqSegment(x,z,t.x1,t.z1,t.x2,t.z2)<sq(t.width*.5+r));
  }

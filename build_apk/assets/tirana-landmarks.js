@@ -34,7 +34,7 @@
    box(night,x,y,z+.13*s,w,h,.14);
    box(glass,x,y+.05,z+.19*s,w*.86,h*.89,.06);
    box(cream,x,y-h/2-.14,z+.26*s,w+.55,.18,.55);
-   if(!lite){box(0xa78a69,x,y,z+.26*s,.074,h,.07);box(0x907f6a,x,y+.36,z+.26*s,w,.072,.07)}
+   {box(0xa78a69,x,y,z+.26*s,.074,h,.07);box(0x907f6a,x,y+.36,z+.26*s,w,.072,.07)}
   }
   function column(x,z,h,y=0){
    drum(0xd0bea8,x,y+h*.50,z,1.02,h);drum(cream,x,y+h*.52,z,1.08,h*.81);
@@ -98,6 +98,13 @@
    label('KUVENDI I REPUBLIKËS SË SHQIPËRISË',11.92,19.71,19.6);
    box(0x992d21,0,9.94,15.4,1.38,1.64,.27);box(bronze,0,10.01,15.61,.91,.89,.24,0,0,.79);
    mast(0,13.42,16.1,5.58);
+   for(const s of [-1,1]){
+    for(let j=0;j<8;j++)box(j%2?sand:cream,s*17.02,1.93+j*1.22,16.37,.96,1.16,.5);
+    for(let j=0;j<4;j++)box(sand,s*14,2+j*2.7,16.19,7.3,.09,.15);
+    drum(bronze,8.15*s,2.52,20.06,.105,4.52);
+    put(dome,ivory,8.15*s,4.72,20.06,.63,.94,.63);
+    if(s===1)for(let j=0;j<7;j++)box(0x9d2629,0,1.396-j*.192,19.82+j*.44,4.58,.2,.08);
+   }
   }else if(key==='piramida'){
    const k=lite?12:18;
    drum(0x475865,0,6.6,0,33,13.2);drum(ivory,0,19.4,0,14.4,1.64);

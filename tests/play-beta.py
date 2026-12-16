@@ -358,6 +358,9 @@ def later_levels(browser, origin):
 def paired_play(browser, origin):
     with run_context(browser, origin) as visit:
         host, guest = visit(), visit()
+        tap(guest, "#homeSettings")
+        tap(guest, "#qualityMinimal")
+        tap(guest, "#backBtn")
         for page in [host, guest]:
             tap(page, "#homeCoop")
             tap(page, "#coopLocal")
@@ -371,6 +374,7 @@ def paired_play(browser, origin):
         for page in [host, guest]:
             game_ready(page, "coop", "house", 1)
             page.locator("#mateMeter").wait_for()
+        require(guest.evaluate("()=>ArcGame.getSnapshot().quality==='minimal'"), "Co-op su Molto bassa")
         capture(host, "06-in-due")
         for page in [host, guest]:
             require(not page.evaluate("() => !!window.seenPrologue"), "Prologo in co-op")
@@ -469,6 +473,42 @@ def tablet_play(browser,origin):
         tap(page, "#trySkanderbeg")
         game_ready(page,"training","house",1)
         capture(page,f"{DEVICE}-skanderbeg")
+
+
+def tirana_high(browser, origin):
+    """Check the shop, hero's persistent equipment and high-tier renderer."""
+    with run_context(browser, origin, completed=True) as visit:
+        page=visit()
+        require(page.evaluate("""() => UTProfile.write('turno.ledger',
+            {...UTProfile.read('turno.ledger'),points:16000000})"""), "Profilo della prova Armeria")
+        page.reload(wait_until='domcontentloaded')
+        page.locator('#interface:not([inert]) #homeStore').wait_for()
+        tap(page,'#homeStore')
+        tap(page,'[data-buy="launcher"]')
+        require(page.evaluate('() => ArcEconomy.points===16000000'),"Addebito senza conferma")
+        capture(page,'28-armeria','boostConfirm')
+        tap(page,'#confirmPurchase')
+        require(page.evaluate("() => ArcEconomy.points===1000000 && ArcEconomy.owns('launcher')"),
+                "Acquisto permanente")
+        tap(page,'#storeDone')
+        tap(page,'#homeSettings')
+        tap(page,'#qualityHigh')
+        tap(page,'#backBtn')
+        tap(page,'#homeCity')
+        page.locator('#startCity:enabled').wait_for()
+        tap(page,'#startCity')
+        game_ready(page,'tirana','tirana',1)
+        require(page.evaluate("""() => {
+            const s=ArcGame.getSnapshot();
+            return s.quality==='high'&&s.combat.permanentLauncher&&s.combat.overdriveIn===0;
+        }"""),"Equipaggiamento o qualità a Tirana")
+        capture(page,'29-tirana-alta')
+        tap(page,'#armsBtn')
+        tap(page,'[data-equip="launcher"]')
+        page.wait_for_function("() => ArcGame.getSnapshot().combat.weapon==='launcher'")
+        tap(page,'#pauseBtn')
+        tap(page,'#leaveBtn')
+        page.locator('#homeCity').wait_for()
 
 
 def tirana_play(browser, origin):
@@ -690,6 +730,8 @@ def main():
         browser = launch(pw)
         try:
             if DEVICE != "phone":
+                if DEVICE == "compact":
+                    tirana_high(browser,origin)
                 if DEVICE == "large":
                     tirana_play(browser, origin)
                 check_upgrades(browser,origin)

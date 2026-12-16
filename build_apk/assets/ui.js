@@ -724,6 +724,9 @@
   game={...p,weapon:p.trial||swordSelected()?'sword':'pistol',weapons:[],remaining:0,room:datasets[p.world][0],hp:100};
   cb.start?.(p)
  }
+ function launcherTip(){
+  return window.ArcEconomy?.owns('launcher')?'Lanciagranate permanente. Selezionalo da Armi.':'Lanciagranate automatico per 15 s ogni minuto. Puoi renderlo permanente in Armeria.';
+ }
  function setupPanel(){
   if(setupMode==='arcade'&&chapter(level)){mapSetup(level,false);return}
   panel('setup',setupMode==='arcade'?'Arcade':'Training');
@@ -760,7 +763,7 @@
    const note=el('div','stageCard sceneNote');
    note.append(el('strong','',datasets[world][0]),el('br'),document.createTextNode(
     datasets[world][1]+(swordSelected()?' '+waveTip()+' Fuoco per 15 s ogni minuto.':
-     ' AK-47 dopo 5 eliminazioni con la pistola. Lanciagranate automatico per 15 s ogni minuto.')));
+     ' AK-47 dopo 5 eliminazioni con la pistola. '+launcherTip())));
    body().append(note)
   }
   const launch=footer(setupMode==='training'?'Entra nel Training':locked?'Completa il livello '+(level-1):'Gioca il livello '+level,()=>{
@@ -840,7 +843,7 @@
    if(window.matchMedia('(pointer:fine)').matches)help.append(el('p','hint','WASD o frecce per muoverti, Maiusc per correre, C per rotolare, spazio per attaccare.'))
   }else{
    help.append(el('p','hint','Cerca lo shotgun contrassegnato in ambra per raccogliere le sue cariche.'));
-   help.append(el('p','hint','Raccogli le mazzette di Lek e spendile nell’Armeria. In ogni tappa 5 eliminazioni con la pistola sbloccano l’AK-47 con 50 colpi. Il lanciagranate si attiva automaticamente per 15 s ogni minuto.'));
+   help.append(el('p','hint','Raccogli le mazzette di Lek e spendile nell’Armeria. In ogni tappa 5 eliminazioni con la pistola sbloccano l’AK-47 con 50 colpi. '+launcherTip()));
    if(window.matchMedia('(pointer:fine)').matches){help.append(el('p','hint','WASD o frecce per muoverti, Maiusc per correre, C per rotolare, spazio per sparare, 1–0 per cambiare arma, R per ricaricare, B per l’Armeria e F per l’adrenalina.'))}
   }
   body().append(optsRow('Informativa sulla privacy','lock',privacyPanel,'privacyBtn'));
@@ -849,7 +852,7 @@
  function privacyPanel(){
   panel('privacy','Informativa sulla privacy');
   const sections=[
-   ["Titolare e contatti", "Ultimo Turno Online 2.4.0 · 16 dicembre 2026. Per identificare il titolare e contattarlo per assistenza, privacy o richieste sui dati, consulta la sezione Assistenza per l’app e l’informativa sulla privacy nella scheda di Ultimo Turno Online su Google Play."],
+   ["Titolare e contatti", "Ultimo Turno Online 2.5.0 · 16 dicembre 2026. Per identificare il titolare e contattarlo per assistenza, privacy o richieste sui dati, consulta la sezione Assistenza per l’app e l’informativa sulla privacy nella scheda di Ultimo Turno Online su Google Play."],
    ["Gioco in singolo", "Puoi giocare senza account e senza connessione. Salvataggi, personaggi, Lek virtuali e impostazioni restano sul dispositivo fino a quando cancelli i dati dell’app dalle impostazioni di Android o la disinstalli. Non offriamo il recupero dei progressi da un server."],
    ["Trasferimento del profilo", "Il codice facoltativo di trasferimento è generato sul telefono e contiene progressi, acquisti con Lek virtuali, aspetto del personaggio e preferenze. Non è cifrato. Conservalo in privato. Per cancellare le copie esportate, eliminale anche dagli appunti e dai luoghi in cui le hai salvate."],
    ["Gioco in co-op", "Su tua richiesta da due a quattro dispositivi si scambiano codici temporanei, personaggio e scelte estetiche, livello, comandi, posizione nel mondo virtuale, salute, punteggi, soccorsi e altri eventi della partita. I compagni vedono lo stato di gioco e i potenziamenti attivi. Se usi la condivisione di Android, scegli tu a quale app inviare l’invito. Comunica il codice solo al compagno."],

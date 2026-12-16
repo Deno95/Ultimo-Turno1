@@ -55,7 +55,7 @@
   for(let k=0;k<count;k++){
    const t=k*TAU/count;
    rod([k%2?.027:-.027,.013*Math.sin(t+.62),.013*Math.cos(t+.62)],
-    [0,.302*Math.sin(t),.302*Math.cos(t)],.0019,silver,.0014,3);
+    [0,.302*Math.sin(t),.302*Math.cos(t)],lite?.0034:.0025,silver,lite?.0029:.002,3);
   }
   oval([0,0,.236],[.009,.041,.013],reflector);
   const wheel=finish();
@@ -247,7 +247,36 @@
  function create({scene,world,player,hero,combat,playing=()=>true,minimal=()=>false}){
   const scale=clamp(hero.eyeHeight/1.704,.90,1.10);
   const model=buildBike(scale,minimal());let setPose=rider(hero,scale,model);
-  const root=new T.Group();root.name='Biciclette';root.add(model.group);
+  const root=new T.Group();root.name='Biciclette';root.position.y=.017;root.add(model.group);
+  // One translucent batch of soft contact ellipses shared by moving and parked bikes.
+  const shadowGeo=new T.BufferGeometry(),shadowXYZ=new Float32Array(7*13*3),shade=[],faces=[];
+  for(let n=0;n<7;n++){
+   const k=n*13;shade.push(.02,.022,.035,.43);
+   for(let i=0;i<12;i++){
+    shade.push(.02,.022,.035,0);faces.push(k,k+1+i,k+1+(i+1)%12)
+   }
+  }
+  shadowGeo.setAttribute('position',new T.BufferAttribute(shadowXYZ,3).setUsage(T.DynamicDrawUsage));
+  shadowGeo.setAttribute('color',new T.Float32BufferAttribute(shade,4));shadowGeo.setIndex(faces);
+  const shadowMat=new T.MeshBasicMaterial({transparent:true,side:T.DoubleSide,depthWrite:false,vertexColors:true,
+   polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+  const shadeMesh=new T.Mesh(shadowGeo,shadowMat);shadeMesh.frustumCulled=false;root.add(shadeMesh);
+  function groundShadows(){
+   let n=0;
+   function add(m){
+    if(!m.visible)return;
+    const c=Math.cos(m.rotation.y),s=Math.sin(m.rotation.y);
+    const x=m.position.x+s*.14+.035,y=m.position.y+.012,z=m.position.z+c*.14+.03;
+    const start=39*n++;
+    shadowXYZ[start]=x;shadowXYZ[start+1]=y;shadowXYZ[start+2]=z;
+    for(let i=0;i<12;i++){
+     const a=i*TAU/12,w=.27*Math.sin(a),l=1.12*Math.cos(a),k=start+3*i+3;
+     shadowXYZ[k]=x+w*c+l*s;shadowXYZ[k+1]=y;shadowXYZ[k+2]=z+l*c-w*s;
+    }
+   }
+   for(const parked of pool)add(parked);
+   add(model.group);shadowGeo.setDrawRange(0,n*36);shadowGeo.attributes.position.needsUpdate=true;
+  }
   model.group.visible=false;model.group.rotation.order='YXZ';
   scene.add(root);
   const pool=Array.from({length:6},()=>{
@@ -305,7 +334,7 @@
      if(!bike&&j===0&&pair.d<2.35*2.35&&Math.abs(player.y-(p.y||0))<.32)candidate=p;
     }
    }
-   refreshIn=.14;controls();
+   refreshIn=.14;controls();groundShadows();
   }
   function poseAt(x,y,z,yaw){
    position.x=x;position.y=y;position.z=z;position.yaw=angle(yaw);return position;
@@ -427,7 +456,7 @@
    }else{
     m.position.set(bike.x,bike.y,bike.z);m.rotation.y=bike.yaw;
    }
-   model.render(spin,phase,tilt);
+   model.render(spin,phase,tilt);groundShadows();
    if(!seated())return;
    const fighting=state==='ride'&&(aimTime>0||combat.slashProgress>=0||combat.reloadProgress>=0||combat.bulletCam.active);
    hold=fighting?0:Math.min(1,hold+dt*6.6);
@@ -439,7 +468,7 @@
    if(button){button.hidden=true;button.disabled=false}
    hud?.classList.remove('bikeBusy','bikeRiding');
    setPose(player,0,0,side,0,0,0,0,0,offset);
-   scene.remove(root);root.clear();model.dispose();moved.clear();delete player.bikeMounted;
+   shadowGeo.dispose();shadowMat.dispose();scene.remove(root);root.clear();model.dispose();moved.clear();delete player.bikeMounted;
   }
   scan();
   return {input,advance,pose,dispose,
