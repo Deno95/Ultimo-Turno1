@@ -10,11 +10,121 @@
  const V=(x,y,z)=>new T.Vector3(x,y,z),Q=()=>new T.Quaternion();
  const radius=.338,axleY=.312,axleZ=.109,arm=.158,rear=-.382,front=.665,grip=.276;
  const wheelZ=[rear,front];
+ // Collision movement in Tirana deliberately stays on a flat Y plane. The
+ // visible map is layered: slab, plazas, road shoulders, asphalt, paint and
+ // the tops of individual fallen stones. Index just the horizontal surfaces
+ // in the actual render batches, once, in 8 m cells. Weak keys let evicted
+ // streets and their little surface indices go away together.
+ function tireSupport(scene,world){
+  const district=scene.getObjectByName('Tirana'),cells=new WeakMap(),patches=[];
+  const baseHeight=district?-.013:0,clearance=.0035;
+  const cell=x=>Math.floor(x/8),key=(i,j)=>(i+256)*512+j;
+  function index(mesh,marks){
+   const geo=mesh.geometry;
+   if(cells.has(geo))return cells.get(geo);
+   const p=geo.attributes.position.array,id=geo.index.array,grid=new Map();
+   // Street markings are appended after street objects. Roads precede
+   // building facades. Never traverse the car or facade triangles here.
+   const step=marks?-3:3;
+   for(let j=marks?id.length-3:0;j>=0&&j<id.length;j+=step){
+    const a=3*id[j],b=3*id[j+1],c=3*id[j+2],h=p[a+1];
+    if(marks&&Math.abs(h-.021)>.0001)break;
+    if(h>.026||h!==p[b+1]||h!==p[c+1])break;
+    if(h<-.012)continue;
+    const ax=p[a],az=p[a+2],bx=p[b],bz=p[b+2],cx=p[c],cz=p[c+2];
+    const l=cell(Math.min(ax,bx,cx)),r=cell(Math.max(ax,bx,cx));
+    const u=cell(Math.min(az,bz,cz)),v=cell(Math.max(az,bz,cz));
+    const tri={ax,az,bx,bz,cx,cz,h,seen:0};
+    for(let i=l;i<=r;i++)for(let k=u;k<=v;k++){
+     const n=key(i,k);let list=grid.get(n);
+     if(!list)grid.set(n,list=[]);list.push(tri);
+    }
+   }
+   cells.set(geo,grid);return grid;
+  }
+  let counter=0;
+  function batch(mesh,x,z){
+   const geom=mesh.geometry,marks=mesh.name==='Arredo stradale';
+   if(!geom?.index||!marks&&!geom.attributes.districtCell)return;
+   const box=geom.boundingSphere;
+   if(box&&(x-box.center.x)**2+(z-box.center.z)**2>(box.radius+1.3)**2)return;
+   const grid=index(mesh,marks);
+   const u=cell(z-1.25),v=cell(z+1.25),r=cell(x+1.25);
+   for(let i=cell(x-1.25);i<=r;i++)for(let j=u;j<=v;j++){
+    const list=grid.get(key(i,j));if(!list)continue;
+    for(const t of list)if(t.seen!==counter){t.seen=counter;patches.push(t)}
+   }
+  }
+  function collect(x,z){
+   patches.length=0;counter++;
+   if(!district)return;
+   for(const node of district.children){
+    if(node.isMesh)batch(node,x,z);
+    else if(node.name.startsWith('Tirana · '))for(const m of node.children)batch(m,x,z);
+   }
+  }
+  function edge(x,z,a,b,c,d){
+   const u=c-a,v=d-b,t=clamp(((x-a)*u+(z-b)*v)/(u*u+v*v||1),0,1);
+   return (x-a-t*u)**2+(z-b-t*v)**2;
+  }
+  function distance(x,z,t){
+   const {ax,az,bx,bz,cx,cz}=t;
+   const a=(x-ax)*(bz-az)-(z-az)*(bx-ax),b=(x-bx)*(cz-bz)-(z-bz)*(cx-bx),
+         c=(x-cx)*(az-cz)-(z-cz)*(ax-cx);
+   if(a>=0&&b>=0&&c>=0||a<=0&&b<=0&&c<=0)return 0;
+   return Math.min(edge(x,z,ax,az,bx,bz),edge(x,z,bx,bz,cx,cz),edge(x,z,cx,cz,ax,az));
+  }
+  // Sweep a tire over a patch edge rather than popping up only after its
+  // axle crosses the seam. Use the curved lower envelope of a wheel.
+  let height=0,cx=0,cz=0,cs=1,sn=0;
+  function contact(h,d2){
+   if(h>height&&d2<radius*radius)height=Math.max(height,h+Math.sqrt(radius*radius-d2)-radius);
+  }
+  function stone(x,z,w,d,a,h){
+   if(h<=height)return;
+   const c=Math.cos(a),s=Math.sin(a),dx=cx-x,dz=cz-z;
+   const u=c*dx-s*dz,v=s*dx+c*dz;
+   const du=Math.max(0,Math.abs(u)-w*.5),dv=Math.max(0,Math.abs(v)-d*.5);
+   // Ignore rubble beside the tire. The conservative 8 cm half width
+   // includes the full tire, cornering lean and longitudinal pitch.
+   if(Math.abs(cs*dx-sn*dz)>Math.abs(cs*c+sn*s)*w*.5+Math.abs(cs*s-sn*c)*d*.5+.08)return;
+   contact(h,du*du+dv*dv);
+  }
+  function wheel(x,z,low){
+   height=low;cx=x;cz=z;
+   for(let i=0;i<patches.length;i++){
+    const t=patches[i];if(t.h>height)contact(t.h,distance(x,z,t));
+   }
+   if(district&&world.radius&&Math.hypot(x,z)>world.radius-1.36)contact(.024,(Math.max(0,world.radius-1-Math.hypot(x,z)))**2);
+   world.nearGround?.(x,z,radius,stone);
+   return height;
+  }
+  function align(m,x,y,z,yaw,bank=0){
+   collect(x,z);cs=Math.cos(yaw);sn=Math.sin(yaw);
+   const low=district?baseHeight:y,hub=radius*Math.cos(bank),across=-radius*Math.sin(bank);
+   const u=x+cs*across,v=z-sn*across;
+   let rise=0,run=1,backY,frontY;
+   // Pitch the rigid frame about both wheel contacts. Rotation about X
+   // moves the projected axle, so re-sample at its actual new position.
+   for(let j=0;j<5;j++){
+    const a=rear*run+hub*rise,b=front*run+hub*rise;
+    backY=wheel(u+sn*a,v+cs*a,low);
+    frontY=wheel(u+sn*b,v+cs*b,low);
+    const next=clamp((backY-frontY)/(front-rear),-.35,.35);
+    if(Math.abs(next-rise)<.00015||j===4)break;
+    rise=next;run=Math.sqrt(1-rise*rise);
+   }
+   const dy=Math.max(backY+rear*rise,frontY+front*rise)+radius-hub*run+clearance;
+   m.position.set(x,dy,z);
+   m.rotation.set(Math.asin(rise),yaw,bank,'YXZ');
+  }
+  return align;
+ }
  function buildBike(scale,lite){
   const silver=0x9ca9ad,rubber=0x22232a,steel=0x48515a,red=0xe52e40,shade=0x982139;
   const reflector=0xffb03a,ivory=0xfff5dc,seat=.838*scale,bar=1.054*scale;
   const geom=[],material=new T.MeshStandardMaterial({vertexColors:true,metalness:.18,roughness:.51});
-  const sides=lite?5:7,circle=lite?21:34;
+  const sides=lite?5:7,circle=lite?28:40;
   const p=[],n=[],c=[],i=[],color=new T.Color(),up=V(0,1,0),d=V(),a=V(),b=V();
   function append(g,col,offset=[0,0,0]){
    const base=p.length/3,att=g.attributes;
@@ -49,7 +159,7 @@
    append(new T.TubeGeometry(new T.CatmullRomCurve3(path.map(q=>V(...q))),lite?Math.max(3,Math.floor(n*.64)):n,width,sides),col);
   }
   // Tires, bright rim, hub, offset crossed spokes and spoke reflector.
-  ring(radius-.024,.024,rubber);ring(.304,.008,silver);
+  ring(radius-.028,.028,rubber);ring(.299,.008,silver);
   rod([-.053,0,0],[.053,0,0],.024,silver);
   const count=lite?10:20;
   for(let k=0;k<count;k++){
@@ -241,17 +351,25 @@
       if(mesh.userData.weapon)mesh.visible=false;
     }
    }
+   // Transport the seated skeleton with the sprung frame. The player's
+   // collision capsule and camera stay stable at simulation ground height.
+   const rideWeight=ease(progress,0,.54);
+   hips.position.applyAxisAngle(axis,model.group.rotation.x*rideWeight);
+   hips.quaternion.premultiply(base.setFromAxisAngle(axis,model.group.rotation.x*rideWeight));
+   hips.position.y+=(model.group.position.y-pose.y)*rideWeight;
    for(const pair of blends)pair[0].quaternion.copy(identity).slerp(pair[1].quaternion,.5);
   };
  }
  function create({scene,world,player,hero,combat,playing=()=>true,minimal=()=>false}){
   const scale=clamp(hero.eyeHeight/1.704,.90,1.10);
   const model=buildBike(scale,minimal());let setPose=rider(hero,scale,model);
-  const root=new T.Group();root.name='Biciclette';root.position.y=.017;root.add(model.group);
-  // One translucent batch of soft contact ellipses shared by moving and parked bikes.
-  const shadowGeo=new T.BufferGeometry(),shadowXYZ=new Float32Array(7*13*3),shade=[],faces=[];
-  for(let n=0;n<7;n++){
-   const k=n*13;shade.push(.02,.022,.035,.43);
+  const root=new T.Group();root.name='Biciclette';root.add(model.group);
+  const align=tireSupport(scene,world);
+  // Put the darkest point under each tire. Keep all contact shadows in
+  // a single draw and lift them only a millimetre above the surface.
+  const shadowGeo=new T.BufferGeometry(),shadowXYZ=new Float32Array(21*13*3),shade=[],faces=[];
+  for(let n=0;n<21;n++){
+   const k=n*13;shade.push(.02,.022,.035,n%3?.64:.29);
    for(let i=0;i<12;i++){
     shade.push(.02,.022,.035,0);faces.push(k,k+1+i,k+1+(i+1)%12)
    }
@@ -261,17 +379,23 @@
   const shadowMat=new T.MeshBasicMaterial({transparent:true,side:T.DoubleSide,depthWrite:false,vertexColors:true,
    polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
   const shadeMesh=new T.Mesh(shadowGeo,shadowMat);shadeMesh.frustumCulled=false;root.add(shadeMesh);
+  const contact=V(),cosines=[],sines=[];
+  for(let i=0;i<12;i++){cosines.push(Math.cos(i*TAU/12));sines.push(Math.sin(i*TAU/12))}
   function groundShadows(){
    let n=0;
    function add(m){
     if(!m.visible)return;
     const c=Math.cos(m.rotation.y),s=Math.sin(m.rotation.y);
-    const x=m.position.x+s*.14+.035,y=m.position.y+.012,z=m.position.z+c*.14+.03;
-    const start=39*n++;
-    shadowXYZ[start]=x;shadowXYZ[start+1]=y;shadowXYZ[start+2]=z;
-    for(let i=0;i<12;i++){
-     const a=i*TAU/12,w=.27*Math.sin(a),l=1.12*Math.cos(a),k=start+3*i+3;
-     shadowXYZ[k]=x+w*c+l*s;shadowXYZ[k+1]=y;shadowXYZ[k+2]=z+l*c-w*s;
+    for(let j=0;j<3;j++){
+     const along=j?wheelZ[j-1]:.14;
+     contact.set(0,radius,along).applyQuaternion(m.quaternion).add(m.position);
+     const x=contact.x+(j?0:.035),y=contact.y-radius-.002,z=contact.z+(j?0:.03);
+     const start=39*n++;
+     shadowXYZ[start]=x;shadowXYZ[start+1]=y;shadowXYZ[start+2]=z;
+     for(let i=0;i<12;i++){
+      const w=(j?.092:.284)*sines[i],l=(j?.177:1.04)*cosines[i],k=start+3*i+3;
+      shadowXYZ[k]=x+w*c+l*s;shadowXYZ[k+1]=y;shadowXYZ[k+2]=z+l*c-w*s;
+     }
     }
    }
    for(const parked of pool)add(parked);
@@ -330,7 +454,7 @@
     const m=pool[j],pair=nearby[j];
     m.visible=!!pair;
     if(m.visible){
-     const p=pair.p;m.position.set(p.x,p.y||0,p.z);m.rotation.y=p.yaw||0;
+     const p=pair.p;align(m,p.x,p.y||0,p.z,p.yaw||0);
      if(!bike&&j===0&&pair.d<2.35*2.35&&Math.abs(player.y-(p.y||0))<.32)candidate=p;
     }
    }
@@ -451,11 +575,8 @@
    if(!bike)return;
    const m=model.group;
    m.visible=true;
-   if(state==='ride'||state==='brake'){
-    m.position.set(p.x,p.y,p.z);m.rotation.y=p.yaw;
-   }else{
-    m.position.set(bike.x,bike.y,bike.z);m.rotation.y=bike.yaw;
-   }
+   const loc=state==='ride'||state==='brake'?p:bike;
+   align(m,loc.x,loc.y,loc.z,loc.yaw,tilt);
    model.render(spin,phase,tilt);groundShadows();
    if(!seated())return;
    const fighting=state==='ride'&&(aimTime>0||combat.slashProgress>=0||combat.reloadProgress>=0||combat.bulletCam.active);

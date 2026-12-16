@@ -1668,7 +1668,7 @@
     hero.update(dt,{skTier:player.skTier||0,slash:combat?.slash??3,slashProgress,flaming:!down&&!!combat?.flaming,
       airborne:!!cycles?.seated,rollProgress:combat?.motion.rollProgress||0,rollYaw:combat?.motion.rollYaw,
       reloadProgress:combat?.reloadProgress??-1,x:pose.x,y:pose.y,z:pose.z,yaw:slashProgress>=0?facing:pose.yaw,vx:player.vx,vz:player.vz,speed:player.speed,
-      moving:player.speed>.035,footHeight:floorSample,aiming:canAim&&!player.sword,
+      moving:player.speed>.035,footHeight:floorSample,canPlant:world.canPlant,aiming:canAim&&!player.sword,
       aimYaw:facing,aimPitch:pitch,aimTarget:canAim&&!player.sword?impact:null,
       cameraPos:section==='playing'?camera.position:null,
       onFootfall:canAim?footfall:null,firing:kick,dead:down?1:0,attacking:0,

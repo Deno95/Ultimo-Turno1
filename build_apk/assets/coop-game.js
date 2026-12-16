@@ -217,7 +217,7 @@
    actor.update(dt,{x:p.x,y:p.y,z:p.z,yaw:swing?heading:p.yaw,vx:p.vx,vz:p.vz,speed:p.speed,moving:p.speed>.035,
     slash:status.slash,slashProgress,flaming:p.hp>0&&status.flaming,skTier:p.skTier,
     aiming:!p.sword&&p.hp>0&&!r.motion.rolling,aimYaw:heading,aimPitch,aimTarget:p.sword?null:aim,cameraPos:listener,
-    airborne:p.vy<0,footHeight:p.vy<0?null:foot,
+    airborne:p.vy<0,footHeight:p.vy<0?null:foot,canPlant:world.canPlant,
     reloadProgress:status.reloadProgress,rollProgress:r.motion.rollProgress,rollYaw:p.yaw,dead:p.hp>0?0:1,firing:r.flash});
   }
   function direct(r){

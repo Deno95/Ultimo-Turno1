@@ -407,6 +407,9 @@ def check_upgrades(browser, origin):
         tap(page, "#heroDemo")
         page.wait_for_timeout(300)
         capture(page, "16-doppia-spada", "heroes")
+        if DEVICE == "large":
+            tap(page,"#backBtn")
+            skanderbeg_study(page)
 
 
 def tablet_play(browser,origin):
@@ -509,6 +512,7 @@ def tirana_high(browser, origin):
         tap(page,'#pauseBtn')
         tap(page,'#leaveBtn')
         page.locator('#homeCity').wait_for()
+        tirana_study(page)
 
 
 def tirana_play(browser, origin):
@@ -588,10 +592,20 @@ def tirana_play(browser, origin):
             page.wait_for_function("""p => {
                 const s=ArcGame.getSnapshot();
                 return s.bike?.riding && s.bike.spin>0 &&
-                       Math.hypot(s.player.x-p.x,s.player.z-p.z)>.22;
+                       Math.hypot(s.player.x-p.x,s.player.z-p.z)>5;
             }""", arg={"x":start["x"], "z":start["z"]})
         finally:
             page.keyboard.up("w")
+        page.wait_for_function("() => ArcGame.getSnapshot().player.speed<.04")
+        # Pan the real look zone after the ride to see both wheels in profile.
+        page.mouse.move(WIDTH*.51,HEIGHT*.39)
+        page.mouse.down()
+        try:
+            page.mouse.move(WIDTH*.51+106,HEIGHT*.39,steps=4)
+        finally:
+            page.mouse.up()
+        last=page.evaluate("() => ArcGame.getSnapshot().frames")
+        page.wait_for_function("n=>ArcGame.getSnapshot().frames>=n+4",arg=last)
         capture(page, "26-tirana-bici")
         tap(page, "#bikeBtn")
         page.wait_for_function("""() => {
@@ -612,6 +626,174 @@ def tirana_play(browser, origin):
         page.locator("#homeCity").wait_for()
         require(page.locator("#bikeBtn").is_hidden(), "Bicicletta rimasta attiva nel menu")
         print("Tirana · Molto bassa, comandi, prima ondata e bicicletta verificati", flush=True)
+
+
+def fixed_views(frames, width, height):
+    """Persist only rendered pixels and useful frame identifiers in the CI artifacts."""
+    for frame in frames:
+        png = base64.b64decode(frame.pop("png"), validate=True)
+        name = frame["name"]
+        require(png.startswith(b"\x89PNG") and len(png)>15000 and
+                struct.unpack(">II",png[16:24])==(width,height) and frame["triangles"]>0,
+                "Fotogramma incompleto "+name)
+        (OUTPUT / (name+".png")).write_bytes(png)
+        print("WebGL", frame, flush=True)
+
+
+def offline_preview(browser):
+    """Build and run the portable viewer with the network disabled."""
+    import subprocess, sys, tempfile
+    with tempfile.TemporaryDirectory() as temp:
+        path=Path(temp)/'preview.html'
+        data=Path(temp)/'gallery.json'
+        data.write_text(json.dumps([[str(OUTPUT / '30-sk-doppia-65.png'),'Skanderbeg','Prova combo']]))
+        subprocess.run([sys.executable,str(ROOT/'tools/skanderbeg_preview.py'),'--assets',str(ASSETS),
+                        '--output',str(path),'--gallery',str(data)],check=True)
+        page=browser.new_page(viewport=VIEWPORT,offline=True)
+        errors=[]
+        page.on('pageerror',lambda e: errors.append(str(e)))
+        page.on('console',lambda msg: print('Demo',msg.text[:250]) if msg.type in ('warning','error') else None)
+        try:
+            page.goto(path.as_uri(),wait_until='load')
+            page.wait_for_function("() => !document.body.classList.contains('fallback') && document.querySelector('#model').width>320")
+            page.locator('#play').click()
+            page.locator('#seek').evaluate("(el) => { el.value=650; el.dispatchEvent(new Event('input')) }")
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(OUTPUT/'38-demo.png'))
+            for tier in [0,1,3]:
+                page.locator('[data-tier="'+str(tier)+'"]').click()
+                require(page.evaluate("() => UTProfile.skTier()")==tier,'Maestria errata nella demo')
+            page.locator('[data-angle="-90"]').click()
+            page.locator('#detail').click()
+            page.locator('#flame').click()
+            page.set_viewport_size({'width':384,'height':824})
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(OUTPUT/'39-demo-mobile.png'))
+            require(page.evaluate("() => !document.body.classList.contains('fallback') && document.documentElement.scrollWidth <= innerWidth+1"),'Anteprima fuori schermo')
+            require(not errors,'Errore nella demo '+str(errors)[:350])
+            print('WebGL demo offline OK',flush=True)
+        finally:
+            page.context.close()
+
+
+def skanderbeg_study(page):
+    """Same camera, real game rig and character-preview lighting at fixed animation times."""
+    frames=page.evaluate("""async () => {
+        const T=THREE, studio=UTHeroPreview.studio(T), {scene,pivot}=studio;
+        const camera=new T.OrthographicCamera(-2.28,2.28,1.824,-1.824,.05,30);
+        camera.position.set(-4.5,2.48,6.70);
+        camera.lookAt(0,1.48,0);camera.updateMatrixWorld(true);
+        const renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+        renderer.setSize(1500,1200);
+        renderer.toneMapping=T.ACESFilmicToneMapping;
+        renderer.toneMappingExposure=1.03;
+        renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
+        const key=scene.children.find(n=>n.isDirectionalLight);
+        key.castShadow=true;key.shadow.mapSize.set(1024,1024);
+        Object.assign(key.shadow.camera,{left:-2.7,right:2.7,top:2.7,bottom:-2.7,near:.1,far:16});
+        key.shadow.camera.updateProjectionMatrix();key.shadow.normalBias=.008;key.shadow.bias=-.0002;
+        scene.background=new T.Color(0x12141c);
+        const floor=new T.Mesh(new T.CircleGeometry(3.2,96),
+            new T.MeshStandardMaterial({color:0x303743,roughness:.89,metalness:.1}));
+        floor.rotation.x=-Math.PI*.5;floor.position.y=-.006;floor.receiveShadow=true;scene.add(floor);
+        const look={id:'skanderbeg',sword:true,sex:'Uomo',build:1,scaleY:1.06,widthScale:1.07,
+            hair:0,hairColor:3,hairColorHex:'#a39c90',skin:1,shirt:0,face:2,shirtColor:'#58201f',gait:'incerto'};
+        const actor=ArcActors.create(look,false,1,{preview:true});
+        pivot.add(actor.root);
+        const frames=[],p=new T.Vector3(),tip=new T.Vector3();
+        const joints=['head','hips','footL','footR','handL','handR'].map(name=>actor.root.getObjectByName(name));
+        const inside=point=>{
+            p.copy(point).project(camera);
+            if(!Number.isFinite(p.lengthSq()) || Math.max(Math.abs(p.x),Math.abs(p.y))>=1)
+                throw Error('Posa fuori inquadratura');
+        };
+        try{
+            const maps=new Set();
+            actor.root.traverse(n=>{
+                for(const m of [].concat(n.material||[]))if(m.map?.isTexture)maps.add(m.map);
+            });
+            for(let i=0;i<100 && [...maps].some(m=>!m.image);i++)await new Promise(r=>setTimeout(r,20));
+            function study(skTier,slash,phases,name,flaming=false){
+                const state={x:0,y:0,z:0,yaw:0,skTier,slash,slashProgress:-1,flaming,footHeight:()=>0};
+                const dt=UTSword.durationFor(skTier)/100;
+                for(let j=0;j<18;j++)actor.update(1/60,state);
+                let initial=null,maxMotion=0;
+                for(let tick=0;tick<=100;tick++){
+                    state.slashProgress=tick/100;actor.update(dt,state);
+                    if(!phases.includes(tick))continue;
+                    actor.root.updateMatrixWorld(true);
+                    const sample=joints.map(n=>n.getWorldPosition(new T.Vector3()));
+                    sample.forEach(inside);
+                    if(!initial)initial=sample;
+                    maxMotion=Math.max(maxMotion,...sample.slice(0,4).map((v,i)=>v.distanceTo(initial[i])));
+                    const count=skTier?2:1;
+                    for(let hand=0;hand<=1;hand++){
+                        const active=actor.getBladeWorld(p,tip,hand);
+                        if(!!active!==(hand<count))throw Error('Visibilità lama errata');
+                        if(active)inside(tip);
+                    }
+                    renderer.render(scene,camera);
+                    frames.push({name:'30-sk-'+name+'-'+tick,triangles:renderer.info.render.triangles,
+                        feet:sample.slice(2,4).map(v=>v.toArray().map(n=>+n.toFixed(3))),
+                        png:renderer.domElement.toDataURL('image/png').split(',')[1]});
+                }
+                if(phases.length>1&&maxMotion<.05)throw Error('Corpo immobile durante il fendente '+name);
+            }
+            study(0,1,[21,42,65,84],'singola');
+            study(3,0,[21,42,65,84],'doppia');
+            study(3,2,[42,65],'apertura');
+            study(3,3,[21,45,65],'fuoco',true);
+            return frames;
+        }finally{
+            actor.dispose();studio.release();floor.geometry.dispose();floor.material.dispose();
+            key.shadow.dispose();renderer.dispose();
+        }
+    }""")
+    require(len(frames)==13, "Sequenza di Skanderbeg incompleta")
+    fixed_views(frames,1500,1200)
+
+
+def tirana_study(page):
+    """Inspect streamed city geometry without the HUD, using fixed test viewpoints."""
+    frames=page.evaluate("""() => {
+        const T=THREE,scene=new T.Scene(),camera=new T.PerspectiveCamera(54,16/9,.045,320);
+        const renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+        renderer.setSize(1600,900);
+        renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.06;
+        const sun=new T.DirectionalLight(0xffe6ad,1.75),side=new T.DirectionalLight(0xb5daef,.74);
+        sun.position.set(-5.4,8,-3.6);side.position.set(6,4.5,4);
+        scene.add(sun,side,new T.HemisphereLight(0xfff0da,0xb5b7aa,1.65));
+        const sky=document.createElement('canvas');sky.width=16;sky.height=256;
+        const g=sky.getContext('2d'),ramp=g.createLinearGradient(0,0,0,256);
+        ramp.addColorStop(0,'#7186a1');ramp.addColorStop(.79,'#f5c5a5');ramp.addColorStop(1,'#f5c5a5');
+        g.fillStyle=ramp;g.fillRect(0,0,16,256);
+        scene.background=new T.CanvasTexture(sky);scene.background.colorSpace=T.SRGBColorSpace;
+        const city=UTTirana.create(scene,{quality:'high'}),frames=[];
+        try{
+            function render(name,eye,target,fov){
+                camera.position.fromArray(eye);camera.lookAt(...target);
+                camera.fov=fov;camera.updateProjectionMatrix();
+                const at=[{x:eye[0],y:0,z:eye[2]}];
+                city.update(.025,at);
+                for(let i=0;i<120&&city.stats().queued;i++)city.update(.025,at);
+                const stats=city.stats();
+                if(stats.queued || !stats.visibleTiles)throw Error('Settore incompleto '+name);
+                renderer.render(scene,camera);
+                frames.push({name,triangles:renderer.info.render.triangles,tiles:stats.visibleTiles,
+                    png:renderer.domElement.toDataURL('image/png').split(',')[1]});
+            }
+            render('31-kuvendi',[47,5.5,20.9],[0,7,0],43);
+            render('32-negozi',[23.3,1.58,20.2],[14.55,2.1,23.6],39);
+            render('33-strada',[24.4,1.59,26.8],[14.55,2.12,23.6],48);
+            render('34-piramida',[-170,37,412],[-126,8,327],42);
+            render('35-sahati',[-344,11,-161],[-300,13,-200],48);
+            render('36-downtown',[138,83,320],[70,66,217],62);
+            render('37-plaza',[-44,46,-111],[-124,43,-177],56);
+            return frames;
+        }finally{city.dispose();scene.background.dispose();renderer.dispose()}
+    }""")
+    require(len(frames)==7,"Viste urbane incomplete")
+    fixed_views(frames,1600,900)
 
 
 def ship_collapse(browser, origin):
@@ -736,6 +918,8 @@ def main():
                     tirana_play(browser, origin)
                 check_upgrades(browser,origin)
                 tablet_play(browser,origin)
+                if DEVICE == "large":
+                    offline_preview(browser)
                 if DEVICE == "compact":
                     ship_collapse(browser, origin)
                 return

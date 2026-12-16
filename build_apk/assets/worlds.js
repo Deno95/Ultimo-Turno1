@@ -3757,7 +3757,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   floorIndexAt:nearestStorey,roofTopY,planBossDrop,breachBossFloor,
   bloodProbe,bloodDistance,bloodFloor,bloodPoolRadius,get floorRevision(){return floorRevision},
   walkableTileMask,tile,hasCeiling,isPerimeterSafe,safeZones,lift,unlockLift,liftTarget,recoverLanding,get activeStage(){return activeStage},
-  get akAmmoSpawns(){return checkpoint?.ammo||akAmmoSpawns},spawnSites,canSpawnAt,stairs,doors,landmarks,exit,get rooms(){return checkpoint?.rooms||oldRooms},lightSites,kind,storeys:count,setLowQuality,setGlow,bloodStreak,move,pushOut,support,footHeight,isHoleAt,update,route,prepareRoutes:makeGraph,clearLine,wavePath,rayDistance,cameraCast,room,probe,shoot,blast,breakProp,scorch,bloodMark,bloodStain,storeyHeight:H,R_PLAYER,
+  get akAmmoSpawns(){return checkpoint?.ammo||akAmmoSpawns},spawnSites,canPlant:free,canSpawnAt,stairs,doors,landmarks,exit,get rooms(){return checkpoint?.rooms||oldRooms},lightSites,kind,storeys:count,setLowQuality,setGlow,bloodStreak,move,pushOut,support,footHeight,isHoleAt,update,route,prepareRoutes:makeGraph,clearLine,wavePath,rayDistance,cameraCast,room,probe,shoot,blast,breakProp,scorch,bloodMark,bloodStain,storeyHeight:H,R_PLAYER,
   _props:destructibleProps,_floorCells:floorCells,_stairZones:stairZones,_doorZones:doorZones,dispose};
 }
 host.ArcWorld={create,receiveAsset:(id,bytes)=>encoded.set(id,bytes)};

@@ -1637,21 +1637,31 @@
    for(const side of ['L','R']){
     const f=feet[side],dx=f.position.x-x,dz=f.position.z-z;
     let localX=c*dx-s*dz,localZ=s*dx+c*dz,under=surface(f.position.x,f.position.z),floor=f.position.y;
-    if(regalia&&regalia.stepSize&&side===regalia.leadFoot){
-     // Step without changing the saved gait contacts. The rear heel
-     // pivots about the toe via the existing ankle solver below.
-     localZ+=regalia.stepSize;localX+=(side==='L'?1:-1)*regalia.width*regalia.stepSize;
-     const sx=x+c*localX+s*localZ,sz=z-s*localX+c*localZ;
-     floor+=tread(sx,sz,f.heading)-tread(f.position.x,f.position.z,f.heading)+regalia.lift;
-     under=surface(sx,sz);
+    let pitch=f.pitch,heading=f.heading-yaw;
+    if(regalia){
+     const lead=side===regalia.leadFoot;
+     const pivot=lead?regalia.swivel:regalia.pivot;
+     if(lead){localX+=regalia.across;localZ+=regalia.depth;pitch+=regalia.roll}
+     else if(pivot){
+      // Rotate the rear ankle around the toe. The ankle pitch below uses
+      // the same pivot, so the load-bearing toes stay at a fixed point.
+      localX+=toePoint*(Math.sin(heading)-Math.sin(heading+pivot));
+      localZ+=toePoint*(Math.cos(heading)-Math.cos(heading+pivot));
+      pitch+=regalia.toeOff;
+     }
+     heading+=pivot;
+     if(pivot||(lead&&regalia.lift)){
+      const sx=x+c*localX+s*localZ,sz=z-s*localX+c*localZ;
+      floor+=tread(sx,sz,yaw+heading)-tread(f.position.x,f.position.z,f.heading)+(lead?regalia.lift:0);
+      under=surface(sx,sz);
+     }
     }
     const air=Math.max(0,floor-under);
     shadow.patch(side==='L'?1:2,localX,under-y+.020,localZ+.044,.134+air*.12,.201+air*.12,.46*Math.exp(-air*9)*(1-fall)*(1-tuck));
-    const pitch=regalia&&side!==regalia.leadFoot?f.pitch+regalia.toeOff:f.pitch;
-    const heading=f.heading-yaw,advance=ankleTravel(pitch);
+    const advance=ankleTravel(pitch);
     target.set(localX+Math.sin(heading)*advance,floor-y+ankleLift(pitch)+(fall?.045*fall:0),localZ+Math.cos(heading)*advance);
     target.sub(bones.hips.position).applyQuaternion(hipQInv);
-    normalPole.set(side==='L'?.08:-.08,0,1).applyQuaternion(hipQInv);
+    normalPole.set((side==='L'?.08:-.08)+(regalia?.62*Math.sin(heading):0),0,1).applyQuaternion(hipQInv);
     soleQ.setFromAxisAngle(up,heading).multiply(endQ.setFromAxisAngle(right,pitch));
     endQ.copy(hipQInv).multiply(soleQ);
     solve(legs[side],target,normalPole,endQ)

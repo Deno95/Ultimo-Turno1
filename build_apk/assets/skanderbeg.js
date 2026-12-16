@@ -270,9 +270,13 @@
   const mesh=new T.Mesh(g,fabric);mesh.name='Mantello dei Castriota';mesh.frustumCulled=false;mesh.castShadow=true;spine.add(mesh);
   let billow=0,velocity=0,sway=0,spin=0;
   function update(dt,time,run,twist,fold,impulse){
-   const h=Math.min(.036,dt);
-   velocity+=((run*.5+fold*.36+.29*impulse-billow)*68-12*velocity)*h;billow+=velocity*h;
-   spin+=((twist*.53-sway)*91-13*spin)*h;sway+=spin*h;
+   // Catch up after a long frame. Keep the hem on a different clock from
+   // the shoulders without slowing it down at 20 or 30 frames per second.
+   const steps=Math.max(1,Math.ceil(dt*90)),h=dt/steps;
+   for(let i=0;i<steps;i++){
+    velocity+=((run*.5+fold*.36+.29*impulse-billow)*68-12*velocity)*h;billow+=velocity*h;
+    spin+=((twist*.53-sway)*91-13*spin)*h;sway+=spin*h;
+   }
    for(let j=0;j<ny;j++){
     const u=j/(ny-1),w=.197+.183*Math.sqrt(u),t=time*4.2-u*4;
     for(let i=0;i<nx;i++){
@@ -361,6 +365,59 @@
   }
   return {update,hide(){ribbon.visible=false},dispose(){g.dispose();material.dispose()}};
  }
+  // Whole-body animation in metres and radians, sampled at the replicated
+  // stroke clock. None of these offsets translate the controller or its hits.
+  // time, side travel, height, depth, pelvic yaw, total yaw, lean, side bend.
+  // The head and shoulders catch up after the hips; the low point is later
+  // than the foot plant. Each clip has a different centre-of-mass arc.
+  const clips=[
+   [[0,0,0,0,0,0,0,0],
+    [.19,-.101,-.096,-.058,-.44,-.69,-.066,.118],
+    [.31,-.069,-.056,-.011,-.21,-.83,-.102,.155],
+    [.445,.052,-.093,.144,.29,-.105,.106,-.025],
+    [.58,.153,-.192,.243,.54,.815,.327,-.20],
+    [.69,.142,-.204,.221,.51,1.08,.306,-.23],
+    [.855,.062,-.115,.105,.23,.55,.16,-.084],
+    [1,0,0,0,0,0,0,0]],
+   [[0,0,0,0,0,0,0,0],
+    [.16,-.081,-.074,-.039,-.36,-.57,-.085,.087],
+    [.285,-.092,-.069,-.015,-.27,-.88,-.101,.17],
+    [.432,.024,-.087,.131,.28,-.183,.044,.058],
+    [.555,.135,-.163,.20,.56,.67,.273,-.147],
+    [.66,.184,-.198,.219,.55,1.09,.308,-.21],
+    [.821,.088,-.13,.14,.275,.714,.179,-.121],
+    [1,0,0,0,0,0,0,0]],
+   [[0,0,0,0,0,0,0,0],
+    [.205,-.116,-.143,-.035,-.48,-.77,.152,.106],
+    [.323,-.086,-.152,.008,-.36,-1.03,.185,.157],
+    [.48,.057,-.122,.145,.34,-.13,.239,.038],
+    [.597,.183,-.143,.165,.68,.752,.205,-.161],
+    [.729,.203,-.106,.102,.626,1.294,.112,-.158],
+    [.865,.081,-.079,.024,.285,.622,.076,-.073],
+    [1,0,0,0,0,0,0,0]],
+   [[0,0,0,0,0,0,0,0],
+    [.155,-.074,-.099,-.078,-.325,-.472,.031,.12],
+    [.287,-.061,-.024,-.025,-.18,-.687,-.163,.14],
+    [.396,.004,-.046,.101,.136,-.403,-.053,.068],
+    [.553,.094,-.207,.267,.447,.501,.375,-.164],
+    [.647,.122,-.251,.285,.413,.821,.451,-.211],
+    [.794,.092,-.171,.184,.307,.712,.308,-.139],
+    [1,0,0,0,0,0,0,0]]
+  ];
+  // C1 Hermite curves through unevenly timed poses. Limit slopes at extrema
+  // so that a low frame rate cannot push the pelvis past the authored range.
+  function sample(keys,t,out){
+   let i=0;
+   while(i<keys.length-2&&t>keys[i+1][0])i++;
+   const a=keys[i],b=keys[i+1],before=keys[i-1]||a,after=keys[i+2]||b;
+   const d=b[0]-a[0],u=Math.min(1,Math.max(0,(t-a[0])/d)),v=1-u;
+   for(let k=1;k<8;k++){
+    const dx=b[k]-a[k];
+    const m=(a[k]-before[k])*dx>0?(b[k]-before[k])/(b[0]-before[0]):0;
+    const n=(after[k]-b[k])*dx>0?(after[k]-a[k])/(after[0]-a[0]):0;
+    out[k]=a[k]+dx*u*u*(3-2*u)+d*u*v*(m*v-n*u);
+   }
+  }
  function create({T,model,bones,geo,mat,arms,solve,skTier=0}){
   const V=()=>new T.Vector3(),Q=()=>new T.Quaternion(),Y=V().set(0,1,0);
   const metal=mat('skanderbeg-metal',()=>new T.MeshStandardMaterial({vertexColors:true,metalness:.63,roughness:.39,side:T.DoubleSide}));
@@ -392,58 +449,87 @@
    return {sword,point:mount(sword,'Lama',blade,sharp),f:fire(T,sword,geo),trail:bladeTrail(T,model)};
   }
   // Acquire the second rig lazily so unupgraded heroes keep their original cost.
-  const blades=[armament(0)],bodyPose={};
+  const blades=[armament(0)];
   let tier=skTier;
   const local=V(),target=V(),offset=V(),direction=V(),pole=V(),wrist=Q(),forward=V(),turn=Q(),inv=Q(),swordQ=Q();
   const wristQ=Q().setFromAxisAngle(V().set(1,0,0),-Math.PI/2);
   const bladePose={},chest=bones.spine,hips=bones.hips,gripRadius=Math.hypot(.034,.105);
   const smooth=T.MathUtils.smoothstep;
-  let index=0,proc=-1,aim=0,load=0,strike=0,twist=0,hipTurn=0,bank=0,time=0;
-  const rig={leadFoot:'L',width:.12,stepSize:0,lift:0,toeOff:0,step,pose,getBladeWorld,getTorchWorld,dispose};
+  const motion=new Float32Array(8);
+  let index=0,proc=-1,aim=0,twist=0,hipTurn=0,bank=0,time=0,bend=0,open=0,lead=0;
+  let follow=0,lastSide=1,room=1,fanOut=0;
+  const rig={leadFoot:'L',across:0,depth:0,lift:0,toeOff:0,swivel:0,pivot:0,roll:0,
+   step,pose,getBladeWorld,getTorchWorld,dispose};
   function step(dt,state,elapsed,drive,fall,tuck){
    if(Number.isInteger(state.skTier))tier=T.MathUtils.clamp(state.skTier,0,3);
    if(tier&&!blades[1])blades.push(armament(1));
-   index=state.slash|0;
+   const previous=index,old=proc;
+   index=(state.slash|0)&3;
    proc=Number.isFinite(state.slashProgress)&&!fall&&!tuck?state.slashProgress:-1;
    time=elapsed;
-   const enter=smooth(proc,.052,.427),exit=smooth(proc,.724,.99),p=enter-exit;
-   const wave=index===3,side=index===0||wave?1:-1;
+   const wave=index===3,cross=index===2,side=index===0||wave?1:-1,high=tier>=2;
    aim=Number.isFinite(state.aimYaw)?state.aimYaw-state.yaw:0;
    if(!Number.isFinite(aim))aim=0;
-   // Load over the rear leg, plant, then uncoil from pelvis to shoulders.
-   // The torso keeps rotating past contact. All phases track the synced
-   // stroke clock so a late co-op snapshot can enter at any point.
-   const cross=index===2,plant=1-smooth(drive,.04,.99);
-   rig.toeOff=(wave?.34:cross?.27:.235)*plant*(smooth(proc,.27,.54)-smooth(proc,.646,.912));
-   if(tier){
-    const high=tier>=2,b=host.UTSword.body(index,proc,tier,bodyPose);
-    hipTurn=b.hipTurn;twist=b.twist;bank=b.bank;
-    rig.leadFoot=side===1?'L':'R';
-    rig.width=cross?.69:high?.32:.19;
-    const stride=high?(wave?.56:cross?.365:.478):(wave?.44:.365);
-    rig.stepSize=p*plant*stride;
-    rig.lift=(high?.142:.087)*plant*4*p*(1-p);
-    if(high)rig.toeOff*=1.33;
-    hips.position.x+=b.x;
-    hips.position.z+=b.z;
-    hips.position.y+=b.y;
-   }else{
-    const wind=smooth(proc,0,.286),returning=smooth(proc,.696,1);
-    load=wind-smooth(proc,.286,.48);
-    strike=smooth(proc,.266,.562)-smooth(proc,.636,.99);
-    const coil=side*(wave?.69:cross?.86:.586);
-    hipTurn=coil*.38*(2*smooth(proc,.231,.562)-smooth(proc,0,.231)-smooth(proc,.654,.951));
-    twist=coil*.62*(2*smooth(proc,.32,.671)-wind-returning);
-    bank=side*(cross?.051:.105)*(load-strike);
-    rig.leadFoot='L';rig.width=.12;
-    rig.stepSize=p*(wave?.463:cross?.357:.38)*plant;
-    rig.lift=(wave?.105:.084)*plant*4*p*(1-p);
-    hips.position.x+=plant*((wave?.066:.047)*strike-.042*load);
-    hips.position.z+=(wave?.17:cross?.102:.123)*strike-.023*load;
-    hips.position.y-=(wave?.151:cross?.093:.111)*strike+.033*load;
+   const t=Math.max(0,Math.min(1,proc)),still=1-smooth(drive,.025,.66);
+   // Choose the landing once, before the sole leaves the ground. Try a
+   // wider side step near a wall, then shorten it. The collision surface
+   // changes as the city's buildings come down. No new network state.
+   const across=(cross?.336:wave?.116:index===1?.245:.189)*(high?1.13:1);
+   const depth=(cross?.275:wave?.555:index===1?.408:.48)*(high?1.08:1);
+   if(proc>=0&&(old<0||index!==previous||old>t+.45)){
+    room=1;fanOut=0;
+    if(state.canPlant&&!state.airborne){
+     const x=state.x||0,y=state.y||0,z=state.z||0,yaw=state.yaw||0,c=Math.cos(yaw),s=Math.sin(yaw);
+     function fits(scale,wide){
+      const dx=side*(.107+(across+wide+.055)*scale),dz=(depth-wide*1.35)*scale;
+      const a=x+c*dx+s*dz,b=z-s*dx+c*dz;
+      return state.canPlant(a,y,b,.128)&&state.canPlant(a+s*.178,y,b+c*.178,.109);
+     }
+     if(!fits(1,0)){
+      if(!cross&&fits(1,.17))fanOut=.17;
+      else if(fits(.61,0))room=.61;
+      else if(fits(.29,0))room=.29;
+      else room=0;
+     }
+    }
    }
+   // The front foot sweeps out in the air then rests, with a different
+   // return arc. The other heel turns around a stationary toe contact.
+   const plant=still*(state.airborne?0:1),touch=cross?.391:wave?.466:index===1?.398:.417;
+   const go=smooth(t,index===1?.064:.092,touch),home=smooth(t,cross?.707:wave?.729:.695,.988);
+   const out=go-home,rise=4*go*(1-go),back=4*home*(1-home),pressure=smooth(t,.226,.563)-smooth(t,.67,.934);
+   rig.leadFoot=side===1?'L':'R';
+   rig.across=side*plant*room*((across+fanOut)*out+.039*rise+.072*back);
+   rig.depth=plant*room*((depth-1.35*fanOut)*out+.023*rise-.033*back);
+   rig.lift=plant*(.49+.51*room)*((high?.155:wave?.136:.11)*rise+(cross?.116:.086)*back);
+   rig.swivel=side*plant*((cross?.58:wave?.156:.307)*out+.104*back);
+   rig.roll=plant*(.23*rise*(1-2*go)+.215*back);
+   rig.pivot=side*plant*(cross?.525:wave?.242:.36)*pressure;
+   rig.toeOff=plant*(wave?.51:cross?.287:.391)*pressure;
+   sample(clips[index],t,motion);
+   // Let residual weight flow through a chain, and dissipate after a
+   // single tap. Do not retain procedural offsets during rolls or falls.
+   if(fall||tuck||state.airborne)follow=0;
+   else if(proc>=.68){
+    follow=smooth(t,.68,.946);lastSide=side;
+   }else follow*=Math.exp(-dt*13);
+   if(follow<.001)follow=0;
+   const carry=follow*lastSide;
+   const swing=side*(tier&&cross?.385:tier&&wave?.705:1);
+   const gain=high?1.07:tier?.92:1;
+   hipTurn=gain*swing*motion[4]+.13*carry;
+   twist=gain*swing*motion[5]-hipTurn+.25*carry;
+   bank=side*motion[7]*(tier&&cross?.67:1)-.042*carry;
+   const stretch=(!tier&&(index===0||wave))?smooth(t,.08,.23)-smooth(t,.30,.45):0;
+   bend=motion[6]+.086*follow+.083*stretch;
+   open=smooth(t,.024,.348)-smooth(t,.68,.97);
+   lead=side*(smooth(t,.21,.426)-smooth(t,.56,.743));
+   const travel=(1-.31*drive)*(.66+.34*room);
+   hips.position.x+=travel*(side*motion[1]*(tier&&cross?.41:1)+.037*carry);
+   hips.position.z+=travel*(motion[3]+.042*follow)+.046*stretch;
+   hips.position.y+=motion[2]-.048*follow+(wave?.016:.024)*stretch;
    hips.rotation.y+=hipTurn;
-   hips.rotation.z+=.33*bank;
+   hips.rotation.z+=.28*bank;
    for(let hand=0;hand<blades.length;hand++){
     const {sword,f,point,trail}=blades[hand];
     sword.visible=fall<.35&&tuck<.21&&(hand===0||tier>0);
@@ -456,13 +542,13 @@
    cloakMesh.update(dt,time,drive,hipTurn+twist,Math.max(fall,tuck),impulse*(tier>=2?1.32:wave?1:.72));
   }
   function pose(upper,applyHeadTaunt){
-   const lean=.055+.044*upper.drive+(tier?bodyPose.lean:(index===3?.237:index===2?.115:.178)*strike-.121*load);
+   const lean=.055+.044*upper.drive+bend;
    const turnHead=Math.atan2(Math.sin(aim),Math.cos(aim));
    const facing=T.MathUtils.clamp(turnHead,-.92,.92);
    chest.rotation.set(lean+.04*upper.hurtFront,facing+twist,bank-.044*upper.hurtSide,'YXZ');
    const counter=hipTurn+twist;
-   bones.neck.rotation.set(-lean*.4,-counter*.45,-bank*.48);
-   bones.head.rotation.set(-lean*.39+.01*upper.idle,-counter*.45,.023*upper.hurtSide-bank*.5);
+   bones.neck.rotation.set(-lean*.4,-counter*.355+.076*lead,-bank*.48);
+   bones.head.rotation.set(-lean*.39+.01*upper.idle,-counter*.423+.061*lead,.023*upper.hurtSide-bank*.5);
    if(proc<0||proc>.9)applyHeadTaunt();
    for(let hand=0;hand<blades.length;hand++){
     const {sword,trail,f}=blades[hand];
@@ -489,7 +575,12 @@
     direction.copy(offset).lerp(pole,.82).normalize();
     wrist.setFromUnitVectors(offset,direction).multiply(swordQ).multiply(wristQ);
     target.addScaledVector(direction,gripRadius);
-    pole.set(s*.8,-.81,-.44);
+    // Parallel-transport the bend axis from the chest's forward plane.
+    // A fixed elbow hint flips 180 degrees if the wrist crosses its axis.
+    direction.copy(target).sub(arms[side].first.position).normalize();
+    pole.set(s*(.8+.41*open)-.125*lead,-.81+.16*open,0);
+    const k=pole.dot(direction)/Math.max(.0001,1+direction.z);
+    pole.addScaledVector(direction,-k);pole.z-=k;
     solve(arms[side],target,pole,wrist);
   }
   function getBladeWorld(base,tip,hand=0){

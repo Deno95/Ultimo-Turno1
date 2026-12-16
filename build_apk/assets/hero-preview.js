@@ -141,7 +141,7 @@
    name.textContent=title;
    hint.textContent='Trascina per ruotare';
    demo.hidden=!look.sword;
-   if(look.sword&&demo.lastChild)demo.lastChild.nodeValue=tier()?'Prova combo':'Prova fendente';
+   if(look.sword&&demo.lastChild)demo.lastChild.nodeValue='Prova combo';
    turn.tabIndex=0;
    turn.setAttribute('role','slider');
    turn.setAttribute('aria-label','Ruota '+title);
@@ -183,10 +183,10 @@
    const duration=host.UTSword.durationFor(rank);
    if(elapsed>=0){
     elapsed+=dt;
-    if(elapsed>=duration*(rank?4:1))finishDemo();
+    if(elapsed>=duration*host.UTSword.count)finishDemo();
    }
    // The menu already limits low quality to 30 Hz. Keep rotation available there too.
-   live.frame(dt,r.w/r.h,elapsed<0?-1:elapsed/duration,elapsed>=0,focus,rank>0);
+   live.frame(dt,r.w/r.h,elapsed<0?-1:elapsed/duration,elapsed>=0,focus,selected==='skanderbeg');
    const clear=renderer.autoClear,exposure=renderer.toneMappingExposure;
    const clipping=renderer.getScissorTest();
    renderer.getViewport(viewport);renderer.getScissor(clip);
@@ -204,7 +204,7 @@
    }
   }
   turn.addEventListener('pointerdown',e=>{
-   if(!live||!e.isPrimary||elapsed>=0||e.button!==0)return;
+   if(!live||!e.isPrimary||e.button!==0)return;
    layout();turn.setPointerCapture(e.pointerId);
    origin={x:e.clientX,angle:live.pivot.rotation.y,id:e.pointerId};
   });
@@ -215,7 +215,7 @@
    turn.addEventListener(event,e=>{if(origin?.id===e.pointerId)origin=null});
   }
   turn.addEventListener('keydown',e=>{
-   if(!live||elapsed>=0)return;
+   if(!live)return;
    if(e.key==='Home')rotate(0);
    else if(e.key==='End')rotate(359*Math.PI/180);
    else if(e.key==='ArrowRight'||e.key==='ArrowLeft')rotate(live.pivot.rotation.y+(e.key==='ArrowRight'?1:-1)*Math.PI/12);
@@ -224,7 +224,7 @@
   });
   demo.addEventListener('click',()=>{
    if(!live||demo.hidden||elapsed>=0)return;
-   origin=null;rotate(-.47);elapsed=0;demo.disabled=true;controls.hidden=true;
+   origin=null;elapsed=0;demo.disabled=true;controls.hidden=true;
   });
   if(host.ResizeObserver)new host.ResizeObserver(layout).observe(turn);
   host.addEventListener('resize',layout);

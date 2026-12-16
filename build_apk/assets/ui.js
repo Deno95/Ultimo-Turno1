@@ -852,7 +852,7 @@
  function privacyPanel(){
   panel('privacy','Informativa sulla privacy');
   const sections=[
-   ["Titolare e contatti", "Ultimo Turno Online 2.5.0 · 16 dicembre 2026. Per identificare il titolare e contattarlo per assistenza, privacy o richieste sui dati, consulta la sezione Assistenza per l’app e l’informativa sulla privacy nella scheda di Ultimo Turno Online su Google Play."],
+   ["Titolare e contatti", "Ultimo Turno Online 2.6.0 · 16 dicembre 2026. Per identificare il titolare e contattarlo per assistenza, privacy o richieste sui dati, consulta la sezione Assistenza per l’app e l’informativa sulla privacy nella scheda di Ultimo Turno Online su Google Play."],
    ["Gioco in singolo", "Puoi giocare senza account e senza connessione. Salvataggi, personaggi, Lek virtuali e impostazioni restano sul dispositivo fino a quando cancelli i dati dell’app dalle impostazioni di Android o la disinstalli. Non offriamo il recupero dei progressi da un server."],
    ["Trasferimento del profilo", "Il codice facoltativo di trasferimento è generato sul telefono e contiene progressi, acquisti con Lek virtuali, aspetto del personaggio e preferenze. Non è cifrato. Conservalo in privato. Per cancellare le copie esportate, eliminale anche dagli appunti e dai luoghi in cui le hai salvate."],
    ["Gioco in co-op", "Su tua richiesta da due a quattro dispositivi si scambiano codici temporanei, personaggio e scelte estetiche, livello, comandi, posizione nel mondo virtuale, salute, punteggi, soccorsi e altri eventi della partita. I compagni vedono lo stato di gioco e i potenziamenti attivi. Se usi la condivisione di Android, scegli tu a quale app inviare l’invito. Comunica il codice solo al compagno."],
