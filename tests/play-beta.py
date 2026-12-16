@@ -583,6 +583,11 @@ def main():
     parser.add_argument("--coop", action="store_true", help="Prova anche due client con bridge LAN locale")
     opts = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True, parents=True)
+    if DEVICE=='compact' and not (ASSETS/'tirana-map.js').exists():
+        # One-time open map preflight for the Tirana beta.
+        import subprocess,sys
+        subprocess.run([sys.executable,'-m','pip','install','--only-binary=:all:','osmium','shapely'],check=True)
+        subprocess.run([sys.executable,'tools/tirana_extract.py',str(OUTPUT/'tirana-osm.json.gz')],check=True)
     with serve() as origin, sync_playwright() as pw:
         browser = launch(pw)
         try:
