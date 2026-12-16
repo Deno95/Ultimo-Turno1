@@ -1,0 +1,141 @@
+/* Campaign and co-op share the same route, even with no WebGL context. */
+#panelView.campaign.macro {
+ --label:'Barlow Condensed',Arial,sans-serif;
+ --soft-white:#f9f4e9;
+ --route-red:#f33e49;
+ grid-template-columns:clamp(320px,40%,530px) minmax(0,1fr);
+ background:#101116;
+ color:var(--soft-white);
+}
+#panelView.macro #drawer{padding-inline:clamp(13px,2.1vw,35px);gap:clamp(8px,2.4vh,24px)}
+#panelView.macro #panelBody{overflow:auto;gap:clamp(12px,3.8vh,38px);padding:0 2px 3px}
+#panelView.macro #panelBody>*{flex:none}
+#panelView.macro .arcadeChoices {grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+#panelView.macro .arcadeChoices .choice{
+ flex-direction:column;justify-content:center;text-align:center;padding:clamp(5px,1.8vh,20px) 1px;
+ gap:clamp(4px,.9vh,9px);font-size:clamp(14px,2.2vw,24px);
+}
+#panelView.macro .choice span{font-size:clamp(13px,1.46vw,18px)}
+#panelView.macro .choice.chosen i{color:#ff737c}
+#panelView.macro #drawer .metaLbl{font-size:clamp(13px,1.37vw,17px);margin-bottom:clamp(5px,1.3vh,14px)}
+.routeList{display:grid;grid-template-columns:100%;gap:clamp(5px,1.3vh,13px)}
+#drawer .routeList button.routeStop {
+ position:relative;display:grid;grid-template-columns:2em 1fr 1.5em;gap:.55em;
+ padding:.35em .65em;min-height:clamp(44px,9vh,78px);
+ text-align:left;font:700 clamp(17px,2.05vw,26px)/1.07 var(--label);
+ color:var(--soft-white);background:#1d1e24;
+}
+.routeStop .routeStep {
+ display:grid;place-items:center;color:#cdcfd5;border-radius:50%;
+ border:1px solid #ffffff47;width:1.75em;height:1.75em;font-size:.86em;
+}
+.routeStop .routeStep i{font-size:.77em}
+#panelView.macro .routeStop:disabled .routeStep{color:inherit;border-color:#fff2}
+#panelView.macro .routeStop>i{justify-self:end;font-size:.74em}
+#panelView.macro #drawer .routeStop.chosen {border-color:var(--route-red);background:#351c24;box-shadow:inset 3px 0 var(--route-red)}
+.routeStop.chosen .routeStep{color:white;background:#d52533;border-color:transparent}
+#panelView.macro #drawer .routeStop.duelStop:not(.chosen):enabled{background:#282325;color:#ffda98;border-color:#e4b77056}
+#panelView.macro .primary {
+ font:700 clamp(19px,2.15vw,28px)/1 var(--label);text-transform:uppercase;
+ letter-spacing:.03em;min-height:clamp(46px,8.5vh,80px);
+}
+#panelView.macro .primary i {font-size:.75em}
+#panelView.macro #stageView.routeScene{
+ display:grid;grid-template-rows:auto minmax(0,1fr) auto;align-content:center;
+ max-width:100%;min-height:0;
+ background:linear-gradient(180deg,#131722,#101116 55%);
+ --pad:clamp(14px,2.8vw,52px);
+}
+#panelView.macro #stageView:after{display:none}
+.routeHead,.routeHead>span,.routeInfo .routeRival,.routeMeta,.routeReplay{
+ display:flex;align-items:center;gap:clamp(5px,.8vw,12px)
+}
+.routeHead{
+ padding:clamp(12px,2.6vh,34px) var(--pad) 4px;justify-content:space-between;
+ font:700 clamp(15px,1.8vw,23px)/1 var(--label);letter-spacing:.065em;
+ text-transform:uppercase;
+}
+.routeHead i{font-size:.86em;color:#ffddaa}
+.routeHead .routeBest{color:#f3d9ae;font:600 clamp(12px,1.25vw,17px)/1.1 Arial,sans-serif;letter-spacing:0;text-transform:none;text-align:right}
+.routeArt{display:grid;grid-template-columns:100%;grid-template-rows:100%;min-width:0;min-height:0;align-items:center}
+.routeArt svg{display:block;width:100%;height:100%;max-height:100%;max-width:100%}
+.routeArt svg text{font-family:var(--label)}
+.routeInfo {padding:clamp(4px,1.9vh,24px) var(--pad) clamp(13px,4.2vh,50px)}
+.routeInfo h2{font-size:clamp(27px,min(5.15vw,8.7vh),74px);line-height:1;text-transform:uppercase;overflow-wrap:anywhere;letter-spacing:0}
+.routeInfo p{margin:clamp(4px,1.1vh,12px) 0;color:#d4d7df;font-size:clamp(14px,1.58vw,22px);line-height:1.23}
+.routeMeta {
+ color:#fac989;margin:0 0 .45em;flex-wrap:wrap;
+ text-transform:uppercase;letter-spacing:.045em;font:700 clamp(14px,1.52vw,22px)/1 var(--label);
+}
+.routeMeta span+span,.routeMeta b+span,.routeMeta b{padding-left:.6em;border-left:1px solid #fff4}
+.routeMeta b{color:#ff8c92}
+.routeInfo .routeRival {font-weight:600;font-size:clamp(13px,1.42vw,18px);color:#e6d9cd}
+.routeRival i{color:#f36d71}
+.routeReplay{
+ position:absolute;right:var(--pad);bottom:clamp(7px,3.4vh,42px);min-height:44px;
+ font:700 clamp(13px,1.53vw,19px)/1 var(--label);background:#271f20;color:#ffddaa;
+ border:1px solid #dcbf7c66;border-radius:5px;padding:8px;
+}
+.routeReplay i{font-size:.85em}
+#loadingLevel {text-align:center;letter-spacing:.13em}
+#loadingWorld {max-width:94vw;text-align:center;overflow-wrap:anywhere}
+#homeContinue>span{min-width:0}
+#homeContinue small{letter-spacing:0;font-size:clamp(10px,2.4vh,14px)}
+#homeContinue strong{letter-spacing:.015em}
+#banner.checkpoint {
+ display:grid;grid-template-columns:auto minmax(0,1fr);
+ gap:2px 9px;padding:6px 12px;color:#fbf9f0;background:#13161af5;
+ text-align:left;line-height:1.1;border:1px solid #faf5e733;border-left:3px solid #7cdfb2;
+ box-shadow:0 5px 22px #090a0d66;pointer-events:none;
+}
+#banner.checkpoint i{grid-row:span 2;align-self:center;color:#78e5be}
+#banner.checkpoint span{color:#9fe2cb;letter-spacing:.1em;text-transform:uppercase;font-size:12px}
+#banner.checkpoint strong{font-size:clamp(15px,1.9vw,22px);letter-spacing:0}
+#banner.checkpoint.saveFailed{border-left-color:#ff8e72}
+#banner.checkpoint.saveFailed :is(i,span){color:#ffb19b}
+@media (max-height:495px) and (orientation:landscape){
+ #panelView.macro #drawer{padding:7px 12px;gap:7px}
+ #panelView.macro #panelBody{gap:9px}
+ #panelView.macro .arcadeChoices .choice{padding:6px 1px;gap:4px;font-size:15px}
+ #panelView.macro .routeList{gap:5px}
+ #panelView.macro .routeStop{min-height:44px}
+ #panelView.macro .primary{padding:7px;min-height:44px}
+ #panelView.macro .routeInfo{padding-block:3px 13px}
+ #panelView.macro .routeRival{font-size:12px}
+ #panelView.macro .routeReplay{bottom:4px}
+}
+@media (max-height:420px) and (orientation:landscape){
+ #panelView.macro #drawer .metaLbl{display:none}
+ #panelView.macro #panelBody{gap:8px}
+ #panelView.macro .arcadeChoices .choice{padding:4px 1px;min-height:44px}
+ #panelView.macro .routeList{gap:3px}
+ #panelView.macro .routeHead{padding-top:10px}
+ #panelView.macro .routeStop {font-size:17px}
+}
+@media(orientation:landscape) and (max-width:760px){
+ #panelView.campaign.macro{grid-template-columns:min(315px,46%) minmax(0,1fr)}
+ #panelView.macro #drawer{padding-inline:8px}
+ #panelView.macro .choice span{font-size:12px}
+ #panelView.macro .routeInfo h2{font-size:clamp(22px,4.7vw,32px)}
+ #panelView.macro .routeHead{letter-spacing:.02em}
+}
+@media (max-width:730px),(orientation:portrait){
+ #panelView.macro .routeScene:has(.routeReplay) .routeRival{padding-right:104px}
+ .routeReplay{padding-inline:5px;font-size:13px;gap:4px}
+}
+@media (orientation:portrait){
+ #panelView.campaign.macro{grid-template-columns:100%;grid-template-rows:minmax(178px,44%) minmax(0,1fr)}
+ #panelView.macro #drawer{padding:8px 14px;gap:7px}
+ #panelView.macro #panelBody{gap:8px}
+ #panelView.macro #drawer .metaLbl{display:none}
+ #panelView.macro .arcadeChoices .choice{padding:5px 1px;font-size:14px}
+ #panelView.macro .routeStop{min-height:44px}
+ #panelView.macro .routeList{gap:4px}
+ #panelView.macro .routeInfo{padding-block:4px 12px}
+ #panelView.macro .routeHead{padding-top:10px}
+ #panelView.macro .routeReplay{bottom:3px}
+}
+@media (prefers-reduced-motion:no-preference){
+ .routeInfo{animation:route-reveal .18s ease-out}
+ @keyframes route-reveal{from{transform:translateY(4px);opacity:.2}to{transform:none;opacity:1}}
+}

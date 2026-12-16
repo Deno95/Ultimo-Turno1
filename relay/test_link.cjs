@@ -4,6 +4,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const assert=require('node:assert/strict');
 const script=fs.readFileSync(path.join(__dirname,'../build_apk/assets/coop-link.js'),'utf8');
+const chapters=fs.readFileSync(path.join(__dirname,'../build_apk/assets/checkpoints.js'),'utf8');
 const customAppearance=[
  {build:2,skin:3,hair:1,hairColor:2,face:2,shirt:6,jacket:0,trousers:2,shoes:1,chain:1},
  {build:0,skin:1,hair:3,hairColor:4,face:0,shirt:2,jacket:1,trousers:4,shoes:3,chain:0}
@@ -66,9 +67,10 @@ function pair(online=false,leader='salo',partner='aaron'){
    vm.runInNewContext(custom,ctx);
    ctx.window.ArcEconomy={customHero:customAppearance[side]};
   }
-  vm.runInNewContext(script,ctx);
+  vm.runInNewContext(chapters,ctx);vm.runInNewContext(script,ctx);
   const api=ctx.window.UTCoop;
   const link=api.create({
+   loadout(){return {saw:!!endpoint.saw}},
    status:(key,data)=>log.push([key,copy(data)]),
    load(p){
     log.push(['load',copy(p)]);
@@ -196,11 +198,42 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   const {b,shut}=pair();
   assert(!b.link.join(addr,code,'edo'));assert(!b.link.join(ip,'123','edo'));assert(!b.calls.length);shut();
  }
- for(const legacy of ['UT/2.2/7','UT/2.0/5']){
+ // SAW remains active through successive checkpoints on the same live
+ // world. Losing or reaching the next world consumes the one-shot entitlement.
+ for(const initial of [1,4,7,10]){
+  const {a,b,live,flush,shut}=pair(true);
+  a.saw=b.saw=true;await live(initial);a.saw=b.saw=false;
+  const last=initial===10?13:initial+2;
+  for(let id=initial;id<=last;id++){
+   if(id===13)break;
+   assert(a.link.end(true,outcome(id)));flush();
+   if(id===initial){
+    for(const p of [a,b])p.receive('reconnecting',30000);
+    assert(a.link.next()&&b.link.next());
+    assert(!a.link.next()&&!b.link.next());
+    for(const p of [a,b])p.receive('resumed');
+   }else assert(a.link.next()&&b.link.next());
+   flush();await turn();flush();
+   for(const p of [a,b]){
+    assert(p.link.playing);assert.equal(p.link.level,id+1);
+    assert(p.entries('load').at(-1)[1].roster.every(r=>r.saw===(id<last)));
+   }
+  }
+  shut();
+ }
+ {
+  const {a,b,live,flush,shut}=pair();a.saw=b.saw=true;
+  await live(2);a.saw=b.saw=false;
+  assert(a.link.end(false,outcome(2,false)));flush();
+  assert(a.link.next()&&b.link.next());flush();await turn();flush();
+  for(const p of [a,b])assert(p.entries('load').at(-1)[1].roster.every(r=>!r.saw));
+  shut();
+ }
+ for(const legacy of ['UT/2.3/8','UT/2.2/7','UT/2.0/5']){
   const {a,b,connect,queue,flush,shut}=pair();
   connect();
   const p=JSON.parse(queue[0][1]);
-  assert.equal(p[2][0],'UT/2.3/8');
+  assert.equal(p[2][0],'UT/2.4/9');
   p[2][0]=legacy;queue[0][1]=JSON.stringify(p);
   flush();assert(!b.link.active&&!b.entries('load').length);
   assert.match(b.entries('closed')[0][1],/incompatibili/);
@@ -426,6 +459,8 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
 // --game exercises a full campaign in one room, including a defeat and retry.
 // --lan switches the bridge. --from=7 --until=9 limits a run to the office.
 // --sword gives the guest Skanderbeg. Add --sword-host for a pair of swords.
+// --macro traverses every district and reuses the same scene at checkpoints.
+// --macro --saw --from=12 checks a guest's single-use upgrade until the duel.
 // --ruins destroys each map before the reconnect and finishes on its base.
 // Use real maps, actors, motion, combat, events and partner controls. Skip
 // image loading and screen rendering.
@@ -435,9 +470,10 @@ async function campaign(){
  const T=global.THREE=require(path.join(src,'three.js'));
  T.TextureLoader.prototype.load=()=>new T.Texture();
  const hostSword=process.argv.includes('--sword-host'),guestSword=process.argv.includes('--sword');
- const ruins=process.argv.includes('--ruins');
+ const ruins=process.argv.includes('--ruins'),macro=process.argv.includes('--macro');
+ const districts=macro?['checkpoints','coast','capital','districts']:[];
  const extra=hostSword||guestSword?['sword-pose','skanderbeg','sword-fx','sword-wave']:[];
- for(const name of ['custom-hero','profile','roster','reload-rig','actor-data','parliament','collapse-fx','demolition','worlds','arcade-fx','damage-look','zones',
+ for(const name of ['custom-hero','profile','roster','reload-rig','actor-data','parliament',...districts,'collapse-fx','demolition','worlds','arcade-fx','damage-look','zones',
    'enemy-rigs',...extra,'actors','ragdoll','boss-encounters','combat','coop-replica','coop-game'])
   if(name==='combat'){
    // Drive the fixtures in memory without exposing test hooks in the game bundle.
@@ -463,12 +499,28 @@ async function campaign(){
  if(process.argv.includes('--custom'))looks[1]=UTCustom.look(customAppearance[1]);
  if(process.argv.includes('--custom-host'))looks[0]=UTCustom.look(customAppearance[0]);
  const {a,b,live,flush,advance,shut}=pair(!process.argv.includes('--lan'),looks[0].id,looks[1].id);
+ const checkSaw=macro&&!guestSword&&process.argv.includes('--saw')&&first<=12&&last===13;
+ let spent=0;
+ if(checkSaw){
+  b.saw=true;
+  global.UTProfile={...UTProfile,consumeSaw(){b.saw=false;spent++;return true}};
+ }
  for(const p of [a,b]){
   p.onLoad=info=>{
-   p.game?.dispose();p.world?.dispose();
+   p.game?.dispose();
    const {level}=info;
    const kind=level<=3?'house':level<=6?'ship':level<=9?'office':'parliament';
-   const scene=p.scene=new T.Scene(),world=p.world=ArcWorld.create(kind,scene,{stage:level>=10?level-9:4});
+   if(macro&&info.continuing&&p.world?.kind===kind){
+    const mask=p.world.sceneFrame()[5],from={...p.world.exit};
+    p.world.resumeCheckpoint(level);
+    assert.equal(p.world.sceneFrame()[5],mask);
+    assert(Math.hypot(p.world.spawn.x-from.x,p.world.spawn.z-from.z)<.1,'checkpoint must share the previous exit');
+   }else{
+    p.world?.dispose();p.scene=new T.Scene();
+    p.world=ArcWorld.create(kind,p.scene,{level,macro,stage:macro?4:level>=10?level-9:4});
+   }
+   const {world,scene}=p;
+   if(macro)assert.equal(world.checkpoint.level,level);
    assert.equal(info.mateId,looks[1-p.side].id);
    const player=p.player={...world.spawn,heroBonus:looks[p.side].bonus,sword:!!looks[p.side].sword,vx:0,vz:0,vy:0,speed:0};
    p.eliteNotices=0;
@@ -491,7 +543,8 @@ async function campaign(){
   const input=j<90?{x:Math.cos(j*.026),y:Math.sin(j*.09),roll:j===9,sprint:j%79<27,fire:j%12===0}:{x:0,y:0};
   // Hold through the fourth strike in every map, after the shared pause.
   const combo=j>=120&&j<202;
-  b.game.guestStep(dt,{...input,fire:guestSword&&combo||input.fire},yaw,pitch,{x:4,y:1,z:0});flush();
+  const testing=checkSaw&&a.link.level===12&&j===165;
+  b.game.guestStep(dt,{...input,fire:testing||guestSword&&combo||input.fire},yaw,pitch,{x:4,y:1,z:0});flush();
   const p=a.player,g=a.game;
   const {vx,vz,rollYaw,rolling}=g.movePlayer(dt,input,yaw);
   a.world.update(dt,[p,g.partner,...g.actors()]);g.hostStep(dt,yaw,pitch);
@@ -527,7 +580,8 @@ async function campaign(){
   for(let i=0;i<3200&&a.link.playing;i++){
    if(ruins&&i>=20&&i<54){
     const x=32-4*((i-20)%17);
-    for(let z=-32;z<=32;z+=4)w.blast(new T.Vector3(x,1,z),3);
+    const lo=macro&&level>=4&&level<=6?-132:-32,hi=macro&&level!==4&&level!==5&&level!==6?140:32;
+    for(let z=lo;z<=hi;z+=4)w.blast(new T.Vector3(x,1,z),3);
    }
    if(i===90){
     b.link.setPaused(true);flush();assert(a.link.paused&&b.link.paused);
@@ -543,13 +597,17 @@ async function campaign(){
     assert.equal(a.game.state().kills,b.game.state().kills);
    }
    if(i===150&&level>1&&!b.player.sword){
-    const id=b.game.state().weapons[1];
+    const id=checkSaw&&level===12?'m249':b.game.state().weapons[1];
     assert(id&&b.game.equip(id));changed=id;
    }
    step(i);
    if(!a.link.playing)break;
    if(i===155&&changed)assert.equal(b.game.state().weapon,changed);
    const remote=b.game.state();
+   if(checkSaw&&(level===12&&i===180||level===13&&i===30)){
+    assert(remote.sawActive&&g.partnerState(1).sawActive,'lost one-shot entitlement');
+    assert.equal(spent,1,'guest charged more than once');
+   }
    for(const phone of [a,b])if(phone.player.sword){
     const status=phone.game.state();assert.equal(status.weapon,'sword');
     assert.deepEqual(status.weapons,['sword']);assert(!phone.game.equip('pistol'));
@@ -564,14 +622,14 @@ async function campaign(){
     if(e.isElite)seen.add('elite');
     if(e.hp>0&&!e.isBoss&&(!e.elite||e.isElite))kill(e);
    }
-   const lift=w.lift;
+   const lift=w.checkpoint?.extension?null:w.lift;
    if(!ruins&&lift?.phase==='open'){
     const stop=lift.stops[lift.floor];
     if(lift.floor<lift.top){
      Object.assign(a.game.partner,stop.entry);
      if(liftTicks++>=5)Object.assign(a.player,stop.entry);
     }else if(!lift.armed){moveBoth(stop.call);liftTicks=0}
-   }else if(!ruins&&!lift&&w.sectorGate?.open&&!seen.has('crossed')){
+   }else if(!ruins&&!lift&&!w.checkpoint?.extension&&w.sectorGate?.open&&!seen.has('crossed')){
     moveBoth(w.sectorGate.targets[0]);seen.add('crossed');
    }
    if(g.liveBoss&&!g.liveBoss.falling&&++bossTicks%35===0)kill(g.liveBoss);
@@ -587,15 +645,15 @@ async function campaign(){
    assert.equal(w.exit.y,0);assert.equal(b.world.exit.y,0);
    assert.equal(w.sceneFrame()[5],b.world.sceneFrame()[5]);
    if(w.lift)assert(w.lift.destroyed&&b.world.lift.destroyed);
-  }else if(level<=6)assert(b.world.sectorGate.open);
-  if(w.lift&&!ruins){
+  }else if(level<=6&&!w.checkpoint?.extension)assert(b.world.sectorGate.open);
+  if(w.lift&&!ruins&&!w.checkpoint?.extension){
    assert(seen.has('waiting'));assert.equal(b.world.activeStage,w.lift.stops.length-1);
   }
   assert.equal(seen.has('elite'),[2,3,5,6,8,9,11,12].includes(level));
   assert.equal(a.eliteNotices,Number(seen.has('elite')));
   assert.equal(b.eliteNotices,a.eliteNotices);
   assert.equal(seen.has('second phase'),level===6);
-  assert.equal(seen.has('exit'),[3,6,9,13].includes(level));
+  assert.equal(seen.has('exit'),macro||[3,6,9,13].includes(level));
   assert.equal(bosses.size,level===13?2:1);
   assert.deepEqual(a.entries('finish').map(([key,won,stats])=>[key,won,mirror(stats)]),b.entries('finish'));
   assert.equal(a.entries('finish').length,1);
@@ -604,7 +662,7 @@ async function campaign(){
   // At 60Hz, the 8 press/release pairs before tick 90 each generate
   // one additional control sample. Held input then settles back at 20Hz.
   const edges=controls.filter(([,p],i)=>p[6]!== (controls[i-1]?.[1][6]||0)).length;
-  assert.equal(edges,guestSword?18:16);
+  assert.equal(edges,guestSword||checkSaw&&level===12?18:16);
   assert(frames>100&&Math.abs(controls.length-frames-8)<=2&&controls.every(([,p])=>p.length===13));
   if(hostSword||guestSword){
    const launches=new Set();
@@ -683,7 +741,7 @@ async function squadLAN(count){
    close(){}
   };
   const ctx={window:{TurnoLAN:lan},setTimeout,clearTimeout,setInterval,clearInterval};
-  vm.runInNewContext(script,ctx);
+  vm.runInNewContext(chapters,ctx);vm.runInNewContext(script,ctx);
   p.recv=ctx.window.UTCoop.receive;
   p.link=ctx.window.UTCoop.create({
    status:(key,data)=>p.seen.push([key,copy(data)]),
@@ -736,6 +794,18 @@ async function squadLAN(count){
   assert(all.every(p=>!p.link.playing));
   assert(all.at(-1).link.next());flush();await turn();flush();
   assert(all.every(p=>p.link.playing&&p.started===2&&!p.errors.length));
+  // Three and four players crossing all checkpoints of a single map.
+  for(const id of [4,5]){
+   const total=quota[id-1]+10*(count-2);
+   const victory=all.map((p,i)=>{
+    const personalKills=i?1:total-count+1;
+    return {...outcome(id),kills:total,personalKills,mateKills:total-personalKills};
+   });
+   assert(a.link.end(true,victory));flush();
+   for(const p of all)assert(p.link.next());
+   flush();await turn();flush();
+   assert(all.every(p=>p.link.playing&&p.meta.continuing&&p.meta.level===id+1&&!p.errors.length));
+  }
   a.recv('closed','Interruzione LAN',count-1);
   assert(!a.link.active&&a.errors.length===1);
  }finally{for(const p of all)p.link.leave()}

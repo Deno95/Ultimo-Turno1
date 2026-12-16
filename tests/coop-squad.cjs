@@ -13,7 +13,7 @@ THREE.TextureLoader.prototype.load=()=>new THREE.Texture();
 const store=new Map();
 global.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
 for(const name of ['roster','custom-hero','profile','access','reload-rig','arcade-fx','actor-data','damage-look',
- 'enemy-rigs','sword-pose','skanderbeg','actors','parliament','direction','collapse-fx','demolition','worlds','loose-hand','ragdoll',
+ 'enemy-rigs','sword-pose','skanderbeg','actors','parliament','direction','checkpoints','coast','capital','districts','collapse-fx','demolition','worlds','loose-hand','ragdoll',
  'boss-encounters','sword-fx','sword-wave','zones','combat','coop-replica','coop-game'])require(asset(name+'.js'));
 const models=[
  {id:'edo',build:1,scaleY:1.07,widthScale:1,hair:0,buzz:true,skin:1},
@@ -21,6 +21,33 @@ const models=[
  {id:'salo',build:1,scaleY:.92,widthScale:1.02,hair:1,whiteHair:true,skin:0},
  {id:'skanderbeg',build:1,scaleY:1.06,widthScale:1.07,sword:true,hair:0,skin:1}
 ].map(h=>({...h,name:h.id,sex:'Uomo',shirtColor:'#b81414',goldChain:true,backEagle:true}));
+// The first three repetitions can all be dropped. A periodic window still
+// contains every unique row. A reconnect always sends all rows immediately.
+{
+ const game={level:1,total:12,_npcs:[],bolts:[],pickupFrame(){return []}};
+ const holes=Array.from({length:20},(_,i)=>[i,0,'_'.repeat(480)]);
+ const cells=Array.from({length:120},(_,i)=>i);
+ const world={sceneFrame(){return [[],holes.slice(),cells.slice(),[],null,'fc00']}};
+ const wire=(delta=true)=>UTReplica.snapshot(game,world,delta).w;
+ const full=wire(false);
+ for(let i=0;i<3;i++)assert.deepEqual(wire(),full);
+ const panels=new Set(),tiles=new Set();
+ let bytes=0;
+ for(let i=0;i<10;i++){
+  const w=wire();bytes+=JSON.stringify(w).length;
+  assert.equal(w[5],full[5]);
+  for(const a of w[1])panels.add(a[0]);
+  for(const id of w[2])tiles.add(id);
+ }
+ assert.equal(panels.size,holes.length);assert.equal(tiles.size,cells.length);
+ assert(bytes<JSON.stringify(full).length*2,'unchanged deltas too large');
+ for(let i=0;i<20;i++){
+  holes[i]=[i,0,'_'.repeat(700)];cells.push(i+120);
+  const w=wire();
+  assert(w[1].includes(holes[i])&&w[2].includes(i+120));
+ }
+ assert.deepEqual(wire(false),world.sceneFrame());
+}
 function run(level,count,ticks,variant='A',collapse=false){
  const kind=level<=3?'house':level<=6?'ship':level<=9?'office':'parliament';
  const looks=models.slice(0,count);
@@ -41,8 +68,15 @@ function run(level,count,ticks,variant='A',collapse=false){
  assert.equal(game.partners[0].maxHp,250);
  assert.equal(game.input([],0),false);
  const first=game.snapshot();
- assert.equal(first.entities.v,5);
- const old=structuredClone(first);old.entities.v=4;
+ assert.equal(first.entities.v,6);
+ for(const sign of [-1,1]){
+  const pose=first.poses[0].slice();pose[2]=155*sign;assert(UTCoopGame.poseValid(pose));
+  pose[2]=250*sign;assert(!UTCoopGame.poseValid(pose));
+  const controls=[0,0,0,0,0,0,0,0,0,0,1,200*sign,0];
+  assert(UTCoopGame.inputValid(controls));
+  controls[11]=250*sign;assert(!UTCoopGame.inputValid(controls));
+ }
+ const old=structuredClone(first);old.entities.v=5;
  assert(!peers[0].game.frame(old),'Obsolete scene protocol accepted');
  const badProps=structuredClone(first);
  badProps.entities.b=Array(Math.ceil(world._props.length/30)).fill(0);
@@ -138,6 +172,9 @@ function demolish(game,world,player,peers){
   for(const p of team)p.hp=p.maxHp;
   world.update(dt,[...team,...game.actors()]);game.hostStep(dt,0,0);
   game.simulation.update(dt);
+  // A stalled connection does not freeze the guest's rendering clock.
+  // Allow any debris already in flight to finish before the new snapshot.
+  for(const g of peers.slice(1))g.game.guestStep(dt,{},0,0,{x:0,y:1,z:5});
   if(game.partner.vy<0)fell=true;
  };
  // Hits unrelated to a collapse must still replicate, including the last
@@ -175,5 +212,75 @@ function demolish(game,world,player,peers){
  }
  console.log({collapsed:world.kind,peakBytes:peak});
 }
-if(process.argv.length>2)run(...process.argv.slice(2).map((v,i)=>i===3?v:Number(v)));
+// node tests/coop-squad.cjs --macro [firstWorld]
+ // Travel across the same damaged environment, preserving all guest seats.
+function districts(first,count){
+ const kind=UTChapters.get(first).kind,looks=models.slice(0,count);
+ const roster=looks.map(({id,sword},seat)=>({id,custom:null,skTier:sword?3:0,
+  boosts:{damage:0,speed:seat,reload:0},saw:seat===2}));
+ const people=looks.map((_,seat)=>{
+  const scene=new THREE.Scene();
+  const world=ArcWorld.create(kind,scene,{macro:true,level:first,stage:4});
+  return {scene,seat,world,player:{...world.spawn},game:null};
+ });
+ const [host,...others]=people;
+ let peak=0,steps=0,prior;
+ for(let level=first;level<=13&&UTChapters.get(level).kind===kind;level++){
+  const label=kind+' × '+count+' cp '+level;
+  for(const p of people){
+   if(p.game){
+    p.game.dispose();const point={...p.world.exit},mask=p.world.sceneFrame()[5];
+    p.world.resumeCheckpoint(level);
+    assert.equal(p.world.sceneFrame()[5],mask,label+' restored map');
+    assert(Math.hypot(point.x-p.world.spawn.x,point.z-p.world.spawn.z)<.1,label+' spawn mismatch');
+   }
+   assert.equal(p.world.checkpoint.level,level);
+   p.game=UTCoopGame.create({...p,roster,looks,host:!p.seat,level,seed:123456,effect(){},onChange(){},
+    onFinish(){},link:{sendFrame(){return true},sendInput(v){return host.game.input(v,p.seat)}}});
+   assert(p.game.prepareStage(Infinity));
+   if(prior&&p.seat)assert(!p.game.frame(prior,true),label+' accepted previous checkpoint packet');
+  }
+  const {world,game,player}=host,dt=.05;
+  for(let n=0;n<40;n++){
+   if(n===4){
+    const ammo=game.simulation.hazards;
+    ammo.flame({x:2,y:player.y,z:player.z});
+    world.blast({x:player.x+5,y:player.y+1,z:player.z},1.7);
+   }
+   for(const p of others)p.game.guestStep(dt,{fire:n%5===0},p.player.yaw,0,
+    {x:0,y:p.player.y+1.6,z:p.player.z+Math.cos(p.player.yaw)*44});
+   for(const a of [player,...game.partners])a.hp=a.maxHp;
+   game.movePlayer(dt,{},player.yaw);
+   world.update(dt,[player,...game.partners,...game.actors()]);game.hostStep(dt,player.yaw,0);
+   game.simulation.update(dt);
+   const full=n===0||n===39;
+   const packet=game.snapshot(!full);
+   if(full){
+    const bad=structuredClone(packet);
+    bad.poses[0][2]=10000;assert(!others[0].game.frame(bad,true),label+' unbounded position');
+    for(const stats of packet.stats)stats.d=[world.exit.x,world.exit.y,world.exit.z];
+   }
+   const text=JSON.stringify(packet);
+   peak=Math.max(peak,Buffer.byteLength(text));
+   assert(peak<131072);
+   for(const p of others){
+    if(!full&&p.seat>1)continue;
+    assert(p.game.frame(JSON.parse(text),full),label+' packet '+n);
+   }
+   prior=packet;
+  }
+  for(const p of others){
+   assert.equal(p.game.state().level,level);
+   assert.equal(p.world.sceneFrame()[5],world.sceneFrame()[5],label+' geometry mismatch');
+   assert.deepEqual(p.world._props.map(a=>a.destroyed),world._props.map(a=>a.destroyed));
+   assert.equal(p.game.state().destination.z,world.exit.z);
+  }
+  steps++;
+ }
+ for(const p of people){p.game.dispose();p.world.dispose()}
+ console.log({kind,count,steps,peak});
+}
+if(process.argv[2]==='--macro'){
+ for(const [first,count] of [[1,2],[4,3],[7,4],[10,4]])if(!process.argv[3]||+process.argv[3]===first)districts(first,count);
+}else if(process.argv.length>2)run(...process.argv.slice(2).map((v,i)=>i===3?v:Number(v)));
 else for(const a of [[1,2,35,'A',true],[4,2,35,'A',true],[7,3,40,'A',true],[13,4,125,'A',true],[13,4,60,'B']])run(...a);

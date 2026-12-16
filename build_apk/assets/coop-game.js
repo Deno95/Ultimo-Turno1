@@ -7,11 +7,18 @@
  const packet=(p,n)=>Array.isArray(p)&&p.length===n&&p.every(v=>Number.isFinite(v)&&Math.abs(v)<1e6);
  const scale=n=>Math.round(n*1000)/1000;
  const arms=host.ArcCombat.order;
+ // The longest route is 137 m from the origin. Aiming can extend another
+ // 45 m beyond the last platform. Vertical positions retain the old bounds.
+ const mapLimit=160,aimLimit=224;
+ const within=(a,h,v)=>Math.abs(a[0])<=h&&Math.abs(a[1])<v&&Math.abs(a[2])<=h;
+ // Carry only a single session's active upgrade between consecutive stages
+ // on the same live map. Retries and subsequent worlds start fresh.
+ const continuity=new WeakMap();
  const inputValid=p=>packet(p,13)&&Math.abs(p[0])<=1&&Math.abs(p[1])<=1&&Math.abs(p[2])<=3.142&&
-  Math.abs(p[3])<=.8&&p.slice(4,9).every(n=>n===0||n===1)&&p.slice(9,12).every(n=>Math.abs(n)<128)&&Number.isInteger(p[12])&&p[12]>=0&&p[12]<=arms.length;
+  Math.abs(p[3])<=.8&&p.slice(4,9).every(n=>n===0||n===1)&&within([p[9],p[10],p[11]],aimLimit,128)&&Number.isInteger(p[12])&&p[12]>=0&&p[12]<=arms.length;
  // A pose carries the stroke number, normalized phase and fire state.
  // Only the simulation can set them. Inputs still carry a single action bit.
- const poseValid=(p,maxHp=250)=>packet(p,18)&&p.slice(0,3).every(n=>Math.abs(n)<45)&&p[6]>=0&&p[6]<=maxHp&&
+ const poseValid=(p,maxHp=250)=>packet(p,18)&&within(p,mapLimit,45)&&p[6]>=0&&p[6]<=maxHp&&
   Math.abs(p[3])<3.15&&Math.abs(p[4])<=12&&Math.abs(p[5])<=12&&p[7]>=-1&&p[7]<=1&&
   p[8]>=0&&p[8]<=1&&p[9]>=0&&p[9]<=6&&p[10]>=0&&p[10]<=1.16&&
   (p[11]===1||p[11]===0)&&Math.abs(p[12])<3.15&&Math.abs(p[13])<=.8&&Math.abs(p[14])<=32&&
@@ -44,7 +51,7 @@
  function validStatus(s,level=s?.n?.[0],variant=host.ArcCombat.variant,count=2){
   if(!s||!packet(s.n,numbers.length)||!packet(s.f,flags.length)||!s.f.every(i=>i===0||i===1)||
    !Array.isArray(s.l)||s.l.length!==labels.length+1||!s.l.every(labelOK)||
-   !(s.d===null||packet(s.d,3)&&s.d.every(n=>Math.abs(n)<64))||
+   !(s.d===null||packet(s.d,3)&&within(s.d,mapLimit,64))||
    !Array.isArray(s.w)||s.w.length!==2||!s.w.every(id=>arms.includes(id))||
    !Array.isArray(s.m)||!s.m.length||s.m.length>arms.length)return false;
   const n=s.n;
@@ -119,7 +126,12 @@
    const self={id:localId??player.heroId??(player.sword?'skanderbeg':'edo')},mate={id:mateLook.id};
    roster=authority?[self,mate]:[mate,self];
   }
-  const count=roster.length;
+  const count=roster.length,chapter=world.checkpoint;
+  const previous=continuity.get(world);
+  const savedRun=chapter&&previous?.next===level&&previous.seat===seat&&previous.count===count?previous:null;
+  continuity.delete(world);
+  const canContinue=chapter&&!chapter.final&&chapter.next===level+1;
+  const sawCarry=savedRun?.active?.map((active,i)=>active&&roster[i].saw===true);
   if(count<2||count>4||!Number.isInteger(seat)||seat<0||seat>=count||!!authority!==(seat===0))throw Error('Squadra non valida');
   const idle={active:false,phase:'off'};
   const newMotion=()=>({rolling:false,rollProgress:0,stamina:6,sprinting:false,rollYaw:0,rollCooldown:0});
@@ -148,7 +160,7 @@
    sword:!!player.sword,slash:3,slashProgress:-1,slashYaw:0,flaming:false,sawActive:false};
   if(player.sword)Object.assign(view,{weapon:'sword',weapons:['sword'],ammoTable:{},capacity:0,ammo:0,reserve:0});
   let heldFire=false,active=true,age=0,sendClock=0,lastPose=0,gotFrame=false,requestedReload=false,requestedRoll=false,
-   tap=false,ended=false,request=0,game=null,replica=null,sawSpent=false,sendInterval=.05;
+   tap=false,ended=false,request=0,game=null,replica=null,sawSpent=!!savedRun?.spent,sendInterval=.05;
   function equip(id){
    if(!active||ended||player.hp<=0||player.sword||id==='sword'||!arms.includes(id)||id==='launcher')return false;
    if(game)return game.equip(id);
@@ -173,11 +185,15 @@
    }
    effect(type,data);
   }
-  if(authority)game=host.ArcCombat.create({scene,world,player,partner,partners,mode:'coop',level,variant,openingDelay:0,
+  if(authority)game=host.ArcCombat.create({scene,world,player,partner,partners,mode:'coop',level,variant,openingDelay:0,sawCarry,
    ambushSeed:seed,playZombieVoice,getPlayerBody,getPartnerBody:(p=partner)=>members[typeof p==='number'?p:p.seat]?.actor?.contactBody(),
    effect:actorEffect,onChange,onFinish(won,s){
     if(ended)return;
     ended=true;
+    if(won&&canContinue){
+     const active=members.map(r=>!!(r.i?game.partnerState(r.i):s).sawActive);
+     continuity.set(world,{next:level+1,seat,count,active});
+    }
     const tally=s.byPlayer||members.map(r=>{const h=r.i?game.partnerState(r.i):s;return [h.personalKills,h.rescues]});
     const saves=tally.reduce((sum,row)=>sum+row[1],0);
     onFinish(won,tally.map(([personalKills,rescues])=>({kills:s.kills,score:s.score,level,mode:'coop',
@@ -269,7 +285,7 @@
    if(view.sawActive&&!sawSpent){
     sawSpent=true;
     const saved=host.UTProfile?.consumeSaw?.();
-    effect('banner',{text:saved?'SAW · NO RICARICA FINO A FINE LIVELLO':'SAW · Consumo non salvato'});
+    effect('banner',{text:saved?'SAW · NO RICARICA FINO A FINE MONDO':'SAW · Consumo non salvato'});
    }
    Object.assign(view,movement,{bossPosition:replica.liveBoss?.p||null,rivalPosition:replica.liveRival?.p||null});
    if(wasFlaming!==view.flaming)effect('banner',{text:view.flaming?'SPADA INFUOCATA · 15 s':'La fiamma si è spenta'});
@@ -408,7 +424,12 @@
    fire(o,d){return game.fire(o,d)},canFire(){return !!game&&game.canFire()},
    reload(){if(!player.sword&&player.hp>0){if(game)game.reload();else requestedReload=true}},
    refreshBodies(){game?.refreshBodies()},equip,buy(){return {ok:false}},shopStatus(){return {}},useAdrenaline(){return false},
-   dispose(){if(!active)return;active=false;(game||replica).dispose();for(const actor of mateActors){actor.root.removeFromParent();actor.dispose()}}
+   dispose(){
+    if(!active)return;active=false;
+    if(!authority&&canContinue&&sawSpent)continuity.set(world,{next:level+1,seat,count,spent:true});
+    (game||replica).dispose();
+    for(const actor of mateActors){actor.root.removeFromParent();actor.dispose()}
+   }
   };
  }
  host.UTCoopGame={create,inputValid,poseValid,validStatus};

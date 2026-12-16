@@ -288,7 +288,7 @@ function makeRoadTextures(){
 // The street is one continuous surface around the building. A repeatable
 // material for the aggregate and vertex colours for the painted lines avoid
 // placing hundreds of tiny objects on top of the walkable slabs.
-function boulevard(T,parent,resources,clock){
+function boulevard(T,parent,resources,clock,macro){
  let seed=2261667375;
  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
  function texture(pixels,w,h,color){
@@ -399,6 +399,7 @@ function boulevard(T,parent,resources,clock){
   tri.push(i,i+1,i+2,i,i+2,i+3);
  }
  for(const s of [-1,1])for(const axis of [0,1])for(const row of [0,1]){
+  if(macro&&s>0&&!axis)continue;
   const face=(x,z,x2,z2,h,id,l)=>axis?facade(z,x,z2,x2,h,id,l):facade(x,z,x2,z2,h,id,l);
   const max=row?54:39;
   for(let i=-max;i<max;){
@@ -469,7 +470,7 @@ function boulevard(T,parent,resources,clock){
  mesh('Palazzi · Nebbia urbana',city,mist);
 }
 
-function build({T,clock,stage,H,paint,ROOM,STONE,zone,point,location,foodSites,slabs,stairs,stairZones,akAmmoSpawns,
+function build({T,clock,stage,macro=false,H,paint,ROOM,STONE,zone,point,location,foodSites,slabs,stairs,stairZones,akAmmoSpawns,
  lightSites,registerProp,shape,box,cyl,addSolid,solidBox,wall,glass,sign,plant,surface,layers,resources,solids}){
  const wings=stage>=2,outside=stage>=3,PI=Math.PI,rise=.24,upper=rise*6;
  const cream='#dfc7a2',ivory='#fff0cc',wood='#87482f',mahogany='#653328',leather='#9e2335',
@@ -841,7 +842,7 @@ function build({T,clock,stage,H,paint,ROOM,STONE,zone,point,location,foodSites,s
  // The outer ring is open to the sky. A full staircase at the back joins
  // street level to the high foyer without requiring a second floor or lift.
  function street(){
-  boulevard(T,layers[0],resources,clock);
+  boulevard(T,layers[0],resources,clock,macro);
   floor(-35,35,18,33,0,null,false,'street');
   floor(-35,35,-33,-25,0,null,false,'street');
   for(const s of [-1,1]){
@@ -878,11 +879,13 @@ function build({T,clock,stage,H,paint,ROOM,STONE,zone,point,location,foodSites,s
    // Concrete lane dividers have short expansion joints and a weathered cap.
    for(let i=0;i<22;i++){
     b(stone,s*34.7,.34,-31.5+3*i,.43,.69,2.978,'plaster');
-    b(stone,-35+(i+.5)*70/22,.34,s*32.7,70/22-.022,.69,.43,'plaster');
+    if(!(macro&&s>0&&(i===10||i===11)))b(stone,-35+(i+.5)*70/22,.34,s*32.7,70/22-.022,.69,.43,'plaster');
    }
    b('#5d6260',s*34.7,.69,0,.44,.038,66);
-   b('#5d6260',0,.69,s*32.7,70,.038,.44);
-   addSolid(s*34.7,0,0,.45,.69,66);addSolid(0,0,s*32.7,70,.69,.45);
+   addSolid(s*34.7,0,0,.45,.69,66);
+   for(const [x,w] of (macro&&s>0?[[-19.1,31.8],[19.1,31.8]]:[[0,70]])){
+    b('#5d6260',x,.69,s*32.7,w,.038,.44);addSolid(x,0,s*32.7,w,.69,.45);
+   }
    for(const x of [-30,-20,-10,0,10,20,30]){
     const z=s*24;
     if(x===0)continue;

@@ -1014,10 +1014,11 @@
     src.connect(band);band.connect(volume);volume.connect(soundBus(type==='crumble'?'ambient':'effects'));
     src.start(t);src.stop(t+length+.02);src.onended=()=>{src.disconnect();band.disconnect();volume.disconnect();};
   }
-  function makeWorld(kind,level) {
+  function makeWorld(kind,level,training=false) {
     if(world){ world.dispose();world=null; }
     worldKind=kind;
-    world=window.ArcWorld.create(kind,scene,{level,stage:parliamentStage(level),
+    world=window.ArcWorld.create(kind,scene,{level,stage:parliamentStage(level),macro:!!window.UTChapters,training,
+      onCollapse:event=>environmentAudio?.collapse?.(event),
       onPropBreak:prop=>environmentAudio?.broken(prop)});
     world.setLowQuality(quality.low,quality.profile);
     atmosphere?.setWorld(world);atmosphere?.setHorror(horror);
@@ -1120,9 +1121,16 @@
     finally{if(story===screen)story=null}
   }
   const coopLink=(window.TurnoLAN||window.UTRelay?.available())?window.UTCoop.create({
-    status:(kind,data)=>ui.coopStatus(kind,data),
+    status(kind,data){
+      if((session?.handoff||session?.arrived&&section==='loading')&&
+         ['connected','loading','ready'].includes(kind))return;
+      ui.coopStatus(kind,data);
+    },
     async load(info){
       const retry=section==='result'&&session?.mode==='coop'&&session.level===info.level;
+      if(info.continuing&&session?.handoff&&session.level+1===info.level){
+        return start({mode:'coop',level:info.level,info,handoff:true,saved:session.saved});
+      }
       if(info.continuing){
         const previous=session;
         section='interlude';resetInput();
@@ -1156,7 +1164,7 @@
     closed:connectionLost
   }):null;
   function connectionLost(message){
-    const keepResult=section==='result'&&session?.mode==='coop';
+    const keepResult=section==='result'&&session?.mode==='coop'&&!session.handoff;
     try{leaveSession(keepResult)}
     finally{ui.coopStatus('closed',message)}
   }
@@ -1183,6 +1191,7 @@
     const data=combat.state();
     setHealth(data.hp);
     if(data.weapon!==carried){hero.equip(data.weapon);carried=data.weapon;}
+    if(world.checkpoint&&data.exitRequired&&!data.waitingMate)data.objective=world.checkpoint.objective;
     if(data.destination){
       const now=performance.now();
       if(routeTarget!==data.destination||now-exitPathTime>750){
@@ -1244,13 +1253,15 @@
     // The host chooses from their co-op save. Both devices load that exact map.
     const level=coop?request.info.level:arcade?clamp(Math.trunc(Number(request.level)||1),1,progress.unlocked):1;
     const kind=arcade?LEVELS[level-1]:WORLDS.includes(request.world)?request.world:'empty';
-    const chapter=mode==='arcade'&&window.UTStory?.eligible(kind,level,mode,request.retry);
+    const handoff=!!(request.handoff&&world?.checkpoint&&worldKind===kind&&session?.won&&session.level+1===level);
+    const carry=handoff&&mode==='arcade'?[!!combat?.sawActive]:null;
+    const chapter=!handoff&&mode==='arcade'&&window.UTStory?.eligible(kind,level,mode,request.retry);
     const trial=mode==='training'&&request.trial===true;
     window.UTEpilogue?.close();
     if(chapter)menuAudio?.menu(false,.55);
     section='loading';resetInput();
     voiceAttempt(stopTauntAudio);voiceAttempt(stopZombieAudio);voiceAttempt(stopAmbience);
-    if(arcade){
+    if(arcade&&!handoff){
       ui.showLoading(kind,level,LOAD_PROGRESS_ESTIMATE_MS);
       // Let the compositor start the bar before building either sector.
       await nextFrame();await nextFrame();
@@ -1259,19 +1270,22 @@
     cleanCombat();
     splashCursor=0;ambienceSeed=727+level*391;lastCry=-1;
     warmLines(arcade?window.UTRoster.levelBosses[level-1]:null);
-    session={mode,world:kind,level,trial,retry:!!request.retry,seat:request.info?.seat??0,count:request.info?.count||1};
+    session={mode,world:kind,level,trial,arrived:handoff,saveOK:request.saved!==false,retry:!!request.retry,seat:request.info?.seat??0,count:request.info?.count||1};
     reducedEffects=session.count>=3?1:0;fastWindows=0;
     frameStat={age:0,sum:0,count:0};
     player.invulnerable=false;
     exitPath=[];exitPathTime=-Infinity;routeTarget=null;
     horror=true;
     // Only a pristine world prepared under the intro may be reused.
-    if(!preparedHero||worldKind!==kind||preparedLevel!==level){
-      makeWorld(kind,level);
+    if(handoff){
+      world.resumeCheckpoint(level);
+    }else if(!preparedHero||worldKind!==kind||preparedLevel!==level||!arcade){
+      makeWorld(kind,level,!arcade);
     }
     world.direction?.prepare(level,mode);
     placeAtSpawn();
-    if(preparedHero!==activeHero().id)makeActor(activeHero());
+    if(handoff){hero.damageLook.health(100);heroHP=100}
+    if(!handoff&&preparedHero!==activeHero().id)makeActor(activeHero());
     else window.ArcCombat.applyHero(player,activeHero().id);
     preparedHero=null;
     if(arcade)await nextFrame();
@@ -1280,7 +1294,7 @@
     if(arcade)await nextFrame();
     if(id!==loadingId)return;
     hero.damageLook.prepare();
-    const options={scene,world,player,mode,level,trial,playZombieVoice,releaseZombieVoice,getPlayerBody:()=>hero.contactBody(),effect:cue,
+    const options={scene,world,player,mode,level,trial,sawCarry:carry,playZombieVoice,releaseZombieVoice,getPlayerBody:()=>hero.contactBody(),effect:cue,
       onChange(){hudClock=1;},onFinish(won,stats){
       if(coop){coopLink.end(won,stats);return}
       stopZombieAudio();stopAmbience();
@@ -1340,6 +1354,7 @@
     });
     environmentAudio?.update(player,yaw,world.presidencyFlag);
     sendHUD();aimLayoutDirty=true;updateCamera(1,true);resolveAim();updateActor(0,player);cue('stage');
+    if(session.arrived)ui.checkpoint?.(session.level,session.saveOK);
   }
   function finish(won,stats) {
     if(!session||section!=='playing'&&!(section==='paused'&&session.mode==='coop'))return;
@@ -1361,6 +1376,21 @@
         if(pair)ui.setCoopProgress(save.unlocked);
         else ui.setProgress(save.unlocked);
       }
+    }
+    // A checkpoint is a walkable position inside the same arena. Keep the
+    // scene, broken walls, doors and rubble. Reset encounter pools only after
+    // the last simulation tick and after both parties have recorded progress.
+    if(won&&!session.trial&&world?.checkpoint&&!world.checkpoint.final&&(pair||saved)){
+      const previous=session;
+      session.handoff=true;session.saved=saved;
+      resetInput();
+      queueMicrotask(()=>{
+        if(session!==previous||section!=='result')return;
+        if(pair){
+          if(!coopLink?.next())connectionLost('Squadra non disponibile per il checkpoint.');
+        }else start({mode:'arcade',level:previous.level+1,handoff:true,saved});
+      });
+      return;
     }
     if(session.trial)ui.setHeroes?.(heroStates());
     ui.finish(won,{...stats,level:session.level,mode:session.mode,prevRecord,trial:session.trial,saved});
@@ -1588,7 +1618,7 @@
     if(!horror){atmosphere?.refreshFixtures?.();return}
     if(world&&world.kind!=='empty'){
       const covered=world.hasCeiling(player),blend=1-Math.exp(-dt*3.2);
-      const density=covered?NIGHT.density[world.kind]:world.kind==='ship'?.025:.039;
+      const density=covered?NIGHT.density[world.kind]:world.kind==='ship' ? .025 : world.checkpoint?.extension ? .027 : .039;
       scene.fog.density+=(density-scene.fog.density)*blend;
       hemisphere.intensity+=((covered?(world.kind==='parliament'?1.12:NIGHT.hemi):1.44)-hemisphere.intensity)*blend;
     }
@@ -2054,7 +2084,7 @@
       feedback:{heroHP,heroStage:hero?.damageLook?.stage||0,heroCoverage:hero?.damageLook?.coverage||0,
         hurtAge,shakeAngle,hitCount,lastImpact},
       combat:combat?{...combat.state()}:null,camera:{...gameplayCam},frames,scale:renderScale,
-      parliamentStage:world?.parliamentStage,hero:activeHero().id,trial:!!session?.trial,
+      checkpoint:world?.checkpoint?.title,parliamentStage:world?.parliamentStage,hero:activeHero().id,trial:!!session?.trial,
       quality:quality.profile,qualityMode:quality.mode,autoQuality,renderPixels:canvas.width*canvas.height,unlocked:progress.unlocked,coopUnlocked:coopProgress.unlocked,
       aim:combat?{target:{...impact},muzzle:haveMuzzle?{...shotFrom}:null,direction:haveMuzzle?{...shotDirection}:null,lastShot}:null,
       pickups:combat?.pickups()||[],

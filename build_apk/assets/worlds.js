@@ -65,7 +65,16 @@ function create(kind,scene,options={}){
  const T=host.THREE;
  if(!['house','ship','office','empty','parliament'].includes(kind))kind='empty';
  const parliament=kind==='parliament';
- const parliamentStage=parliament?Math.max(1,Math.min(4,Math.trunc(options.stage)||4)):0;
+ const corridor=options.macro&&host.UTChapters?.district(kind);
+ let checkpoint=null,districts=null,neighbours=null,addingDistricts=false;
+ const spans=[];
+ function buildDistricts(){
+  if(!corridor)return;
+  addingDistricts=true;
+  districts=host.UTDistricts.build({kind,H,route:corridor,paint,STONE,ground,slabs,box,shape,solidBox,addSolid,zone,sign,registerProp,cyl,wall,glassPane,plant});
+  addingDistricts=false;
+ }
+ const parliamentStage=parliament?corridor?4:Math.max(1,Math.min(4,Math.trunc(options.stage)||4)):0;
  let demolition=null;
  let chamber=null,coopPartner=null,replicating=false,roomTelevision=null;
  let crew=[];
@@ -76,7 +85,9 @@ function create(kind,scene,options={}){
  }
  function bindReplica(on){replicating=on}
  const house=kind==='house',ship=kind==='ship',office=kind==='office',bare=kind==='empty';
- const W=parliament?35:bare?37:ship?11:office?17:22,D=parliament?33:bare?37:ship?28:office?19:22;
+ const W=parliament?35:bare?37:ship?11:office?(corridor?21:17):22;
+ const D=parliament?33:bare?37:ship?(corridor?131:28):office?19:22;
+ const front=corridor?(house?125:ship?28:office?121:137):D;
  const count=office?3:ship?2:1,H=parliament?10.6:house?3.7:ship?3.45:3.85;
  let breakSeed=137*W+113*D+17*count;
  const breakRandom=()=>((breakSeed=breakSeed*16807%2147483647)/2147483647);
@@ -109,7 +120,7 @@ function create(kind,scene,options={}){
  const nearbyModels=[];
  const CELL=.085,panels=[],instanced=Array.from({length:count+1},()=>new Map());
  const destructibleProps=[],floorCells=[],coreRegions=[],brokenCoreByStorey=new Uint16Array(count);
- const gridW=2*W*INV_GRID+2,gridD=(2*D+(bare?29:0)+8)*INV_GRID+2;
+ const gridW=2*W*INV_GRID+2,gridD=(D+front+(bare?29:0)+8)*INV_GRID+2;
  const walkableTileMask=Array.from({length:count},()=>new Uint8Array(gridW*gridD));
  const surfaceGrid=new Array(gridW*gridD),noSurfaces=[];
  const gridX=x=>Math.floor((x+W)*INV_GRID),gridZ=z=>Math.floor((z+D+4)*INV_GRID);
@@ -250,11 +261,11 @@ function create(kind,scene,options={}){
   if(nightSky)nightSky.renderOrder=lowQuality?10:-2;
   if(seaMesh){
    if(lowQuality&&!seaLow){
-    seaLow=new T.PlaneGeometry(174,174,40,40).rotateX(-Math.PI/2);
+    seaLow=new T.PlaneGeometry(174,corridor?330:174,40,40).rotateX(-Math.PI/2);
     resources.push(seaLow);
    }
    if(profile==='medium'&&!seaMedium){
-    seaMedium=new T.PlaneGeometry(174,174,68,68).rotateX(-Math.PI/2);
+    seaMedium=new T.PlaneGeometry(174,corridor?330:174,68,68).rotateX(-Math.PI/2);
     resources.push(seaMedium);
    }
    seaMesh.geometry=lowQuality?seaLow:profile==='medium'?seaMedium:seaHigh;
@@ -468,7 +479,8 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  }
  let activePropRecord=null;
  function shape(k,geo,type,color,x,y,z,sx,sy,sz,rx=0,ry=0,rz=0){
-  const key=geo+':'+type,b=batches[k];if(!b.has(key))b.set(key,[]);
+  // Two independently cullable districts share materials with the interior.
+  const key=geo+':'+type+(addingDistricts?':'+(corridor.T(z)<52?1:2):''),b=batches[k];if(!b.has(key))b.set(key,[]);
   const q=new T.Quaternion().setFromEuler(new T.Euler(rx,ry,rz));
   const list=b.get(key);list.push([new T.Matrix4().compose(new T.Vector3(x,y,z),q,new T.Vector3(sx,sy,sz)),color]);
   const ref={k,key,index:list.length-1};
@@ -635,6 +647,14 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    for(let i=0;i<list.length;i++){m.setMatrixAt(i,list[i][0]);m.setColorAt(i,new T.Color(list[i][1]))}
    m.computeBoundingSphere();m.receiveShadow=true;m.castShadow=type!=='glow'&&type!=='beacon'&&type!=='glass'&&type!=='lampPool';
    layers[k].add(m);instanced[k].set(key,m);
+   if(corridor&&k<count){
+    let lo=Infinity,hi=-Infinity;
+    for(const [matrix] of list){
+     const a=matrix.elements,d=(Math.abs(a[2])+Math.abs(a[6])+Math.abs(a[10]))*.5;
+     lo=Math.min(lo,a[14]-d);hi=Math.max(hi,a[14]+d);
+    }
+    spans.push({m,lo,hi});
+   }
   }
  }
  function plant(k,x,z,y=k*H){
@@ -936,10 +956,12 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  }
  function hasCeiling(p){
   const k=nearestStorey(p.y),t=tile(k,p.x,p.z);
+  if(corridor?.local?.(p.z))return !demolition?.gone(p.x,H,p.z)&&slabs.some(s=>s.y1>2&&p.x>=s.x1&&p.x<=s.x2&&p.z>=s.z1&&p.z<=s.z2);
   if(topologyRevision&&demolition.gone(p.x,(k+1)*H,p.z))return false;
   return t===ROOM||t===SHAFT||t===PORCH;
  }
  function sectorAt(p){
+  if(checkpoint?.extension)return "A";
   if(parliament)return 'A';
   if(upperInaccessible)return floorBanks[activeStage];
   if(office)return floorBanks[nearestStorey(p.y)];
@@ -1056,7 +1078,11 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
      if(edge===last)continue;
      if(last){
       const axis=along?'x':'z',min=start*.5-(along?W:D+4),max=u*.5-(along?W:D+4),fix=line*.5-(along?D+4:W);
-      if(house&&along&&fix===2&&min<0&&max>0){
+      if(corridor&&!k&&along&&fix===corridor.join&&min<=-3&&max>=3){
+       for(const [a,b] of [[min,-3],[3,max]])if(b-a>.02){
+        if(house)fence(axis,a,b,fix);else facade(k,axis,a,b,fix);
+       }
+      }else if(house&&along&&fix===2&&min<0&&max>0){
        facade(k,axis,min,-1.65,fix);facade(k,axis,1.65,max,fix);gate('x',fix,0,3.3,'Giardino');
       }else if(house&&last!==ROOM)fence(axis,min,max,fix);
       else if(ship&&k===1)rail(k,axis,min,max,fix);
@@ -1284,6 +1310,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   }
   for(let j=0;j<28;j++){
    const x=j<17?-12.5+j*1.93:21.25,z=j<17?20.43:-11+(j-17)*2.36;
+   if(corridor&&Math.abs(x)<3.1&&z>19)continue;
    const size=.68+.54*rnd(),color=bushes[Math.floor(rnd()*3)];
    plantStart(x,z);shade(x,z,2.45,2.4);
    for(let i=0;i<22;i++){
@@ -1294,6 +1321,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   }
   for(let i=0;i<38;i++){
    const a=tau*i/38,r=31+26*rnd();
+   if(corridor&&Math.sin(a)>0&&Math.abs(4+Math.cos(a)*r)<30)continue;
    quad(horizon,3,4+Math.cos(a)*r,-2,3+Math.sin(a)*r,a+Math.PI*.5,10+10*rnd(),8+10*rnd(),0,[.034,.046,.069],.78);
   }
   for(let j=0;j<19_000;j++){
@@ -1818,6 +1846,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   // Stagger towers beyond the glazing. Window strips share the beacon batch.
   for(let i=0;i<52;i++){
    const a=i*Math.PI/26,r=31+i*7%16,h=4+i*17%31,x=Math.cos(a)*r,z=Math.sin(a)*r;
+   if(corridor&&z>17&&Math.abs(x)<24)continue;
    box(count,'#132333',x,h*.5-14,z,4,h,4);
    for(let j=0;j<h-1;j+=2){
     if((i+j)%4===0)continue;
@@ -1829,7 +1858,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   if(bare)return;
   const skyMat=new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:{time:clock,storm:{value:ship?1:0}},
    vertexShader:`varying vec3 dir;
-    void main(){dir=position-cameraPosition;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    void main(){dir=(modelMatrix*vec4(position,1.)).xyz-cameraPosition;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
    fragmentShader:`uniform float time,storm;varying vec3 dir;
     void main(){
      vec3 d=normalize(dir);float h=max(0.,d.y);
@@ -1843,8 +1872,8 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
     }`});
   const sphere=new T.SphereGeometry(96,32,18),sky=new T.Mesh(sphere,skyMat);
   nightSky=sky;sky.name='Cielo notturno';sky.renderOrder=-2;layers[count].add(sky);resources.push(sphere,skyMat);
-  if(!ship)return;
-  const seaGeo=new T.PlaneGeometry(174,174,104,104);seaGeo.rotateX(-Math.PI/2);
+  if(!ship&&!(corridor&&house))return;
+  const seaGeo=new T.PlaneGeometry(174,corridor?330:174,104,104);seaGeo.rotateX(-Math.PI/2);
   const seaMat=new T.ShaderMaterial({uniforms:{time:clock},
    vertexShader:`uniform float time;varying vec3 p;
     void main(){p=position;p.y=-1.6+.18*sin(p.x*.64+time*1.6)+.14*sin(p.z*.9+p.x*.45-time*1.23);
@@ -1859,7 +1888,8 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  function build(){
   if(parliament){
    sectorGate.open=true;
-   chamber=host.UTParliament.build({T,clock,stage:parliamentStage,H,paint,ROOM,STONE,zone,point,location,foodSites,
+   buildDistricts();
+   chamber=host.UTParliament.build({T,macro:!!corridor,clock,stage:parliamentStage,H,paint,ROOM,STONE,zone,point,location,foodSites,
     slabs,stairs,stairZones,akAmmoSpawns,lightSites,registerProp,shape,box,cyl,addSolid,solidBox,wall,
     glass:typeof glassPane==='function'?glassPane:solidBox,sign,plant,surface,layers,resources,solids});
    // The chamber's tiers occupy disjoint footprints, unlike a multi-storey
@@ -1880,7 +1910,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    sites(0,0,'Piano libero',[[-18,-18],[0,-22],[18,-18],[-24,0],[24,0],[-18,18],[0,22],[18,18]]);
    sites(0,1,'Area di prova',[[0,48],[0,55],[2,60],[8,58],[11,63]]);
   }
-  horizon();buildFloors();
+  horizon();buildFloors();buildDistricts();
   for(const prop of destructibleProps){
    const sr=prop.supportRef;
    if(sr?.kind==='floor'&&prop.k>=1)sr.cells=floorCells.filter(c=>c.k===sr.k&&sr.x1<c.x2&&sr.x2>c.x1&&sr.z1<c.z2&&sr.z2>c.z1);
@@ -1950,13 +1980,13 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   let seed=50120;
   // Reuse the authored dimensions of the treads, shaft and moving cabin.
   // Limit each detached section to a single structural span.
-  function drop(x,y,z,w,h,d,color){
+  function drop(x,y,z,w,h,d,color,ref=null){
    if(y+h*.5<.025||w*h*d<.12)return;
    const cols=Math.ceil(w/4),rows=Math.ceil(d/4),kind=h>.65?'wall':'prop';
    w/=cols;d/=rows;
    for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){
     const cx=x+(i-(cols-1)/2)*w,cz=z+(j-(rows-1)/2)*d;
-    demolition.drop({kind,x:cx,y,z:cz,w,h,d,color,material:'metal',seed:++seed,
+    demolition.drop({kind,ref:cols*rows===1?ref:null,x:cx,y,z:cz,w,h,d,color,material:'metal',seed:++seed,
      dx:ship?-1:cx>=0?-1:1,dz:ship?0:.35});
    }
   }
@@ -1964,7 +1994,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    if(ref.key!=='box:metal'||!visibleInstance(ref))continue;
    const [matrix,color]=batches[ref.k].get(ref.key)[ref.index],a=matrix.elements;
    if(Math.abs(a[1])+Math.abs(a[2])+Math.abs(a[4])>.001)continue;
-   drop(a[12],a[13],a[14],Math.abs(a[0]),Math.abs(a[5]),Math.abs(a[10]),color);
+   drop(a[12],a[13],a[14],Math.abs(a[0]),Math.abs(a[5]),Math.abs(a[10]),color,ref);
   }
   if(lift)for(const piece of lift.car.children){
    const p=piece.position,s=piece.scale;
@@ -2076,7 +2106,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   return best;
  }
  function freeSolidsAndDoors(x,y,z,r,ignoreDoors,height=1.66){
-  const nearby=chamber&&r<=1?chamber.near(x,z):byStorey[nearestStorey(y)];
+  const nearby=neighbours&&r<=1?neighbours(x,z):chamber&&r<=1?chamber.near(x,z):byStorey[nearestStorey(y)];
   for(const o of nearby){
    if(o.destroyed||o.propOnlyRay||(buildingGraph&&o.sectorGate))continue;
    if(o.y1>=y+height||o.y2<=y+.06||x+r<=o.x1||x-r>=o.x2||z+r<=o.z1||z-r>=o.z2)continue;
@@ -2170,6 +2200,13 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   const primary=feet[0];
   if(primary){
    if(lift&&!lift.destroyed&&!replicating)updateLift(dt,primary);
+   if(corridor&&nightSky){
+    nightSky.position.z=primary.z;
+    // Keep near scenery continuous through the checkpoint. Cull the far
+    // side past the atmospheric horizon, never its physics or save state.
+    const reach=lowQuality?60:profileName==='medium'?78:93;
+    for(const s of spans)s.m.visible=primary.z>=s.lo-reach&&primary.z<=s.hi+reach;
+   }
    currentFloor.value=nearestStorey(primary.y);
    const cf=currentFloor.value;
    for(let k=0;k<count;k++)layers[k].visible=topologyRevision>0||k===cf||
@@ -2480,13 +2517,13 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   if(lift?.riding)return 'Ascensore';
   const z=zones.find(z=>z.k===k&&p.x>=z.x1&&p.x<=z.x2&&p.z>=z.z1&&p.z<=z.z2);
   if(z)return z.name;
-  if(ship&&k===count-1)return p.z>D*.60?'Prua':p.z< -D*.60?'Poppa':'Ponte esterno';
+  if(ship&&k===count-1)return p.z>16.8?'Prua':p.z< -16.8?'Poppa':'Ponte esterno';
   return office?floorNames[k]:ship?'Stiva':house?'Villa':'Passaggio';
  }
  // Room squads can start inside the room, or on its landing. Each alternate
  // standing position is clear of furniture, on the same floor and connected
  // to the authored entrance without passing through a wall.
- function spawnSites(anchors=activeSpawns){
+ function spawnSites(anchors=checkpoint?.pads||activeSpawns){
   const entries=anchors===spawns?anchors.concat(landings):anchors;
   return entries.map((a,i)=>{
    if(encounterSites.has(a))return encounterSites.get(a);
@@ -2605,7 +2642,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   if(navReady)return;
   // Cache the open geometry. A closed gate filters links during the search.
   buildingGraph=true;
-  const minx=Math.floor(-W/stride),maxx=Math.ceil(W/stride),minz=Math.floor(-D/stride),maxz=Math.ceil((D+(bare?29:0))/stride);
+  const minx=Math.floor(-W/stride),maxx=Math.ceil(W/stride),minz=Math.floor(-D/stride),maxz=Math.ceil((front+(bare?29:0))/stride);
   for(let ix=minx;ix<=maxx;ix++)for(let iz=minz;iz<=maxz;iz++){
    const z=iz*stride;
    const x=ix*stride;
@@ -3454,12 +3491,24 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   }
  }
  build();indexOpenings();
+ if(corridor&&!chamber){
+  // Spatial lookup keeps long streets off the cost of a single nav test.
+  const bins=new Map(),index=(x,z)=>Math.floor(x/4)*256+Math.floor(z/4);
+  for(const s of solids)for(let x=Math.floor((s.x1-1)/4);x<=Math.floor((s.x2+1)/4);x++)
+   for(let z=Math.floor((s.z1-1)/4);z<=Math.floor((s.z2+1)/4);z++){
+    const i=x*256+z;if(!bins.has(i))bins.set(i,[]);
+    bins.get(i).push(s);
+   }
+  neighbours=(x,z)=>bins.get(index(x,z))||noSurfaces;
+ }
  demolition=host.UTDemolition?.create({
-  T,root,kind,W,D,H,count,batches,panels,props:destructibleProps,solids,slabs,doors,verticalRefs,verticalSolids,
+  T,root,kind,W,D,front,H,count,batches,panels,props:destructibleProps,solids,slabs,doors,verticalRefs,verticalSolids,
+  instanceMesh:ref=>instanced[ref.k]?.get(ref.key),low:()=>lowQuality,onCollapse:options.onCollapse,
+  district:corridor?z=>corridor.local(z)?(corridor.T(z)<52?1:2):0:null,
   ground(x,z,below){
    // The sea shader has a mean waterline at -1.6. There is no invisible
    // extension of the walking surface outside the tapered bow or stern.
-   if(ship&&!tile(0,x,z))return -1.6;
+   if((ship||house&&corridor&&z>69)&&!tile(0,x,z))return -1.6;
    return Math.max(0,projectGround({x,y:below-.33,z}).y);
   },
   visible:visibleInstance,hide:hideSingle,
@@ -3491,6 +3540,29 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  const spawn=chamber?.spawn||{x:0,y:0,z:bare?-3:ship?-7.5:-8,yaw:0};
  update(0,[spawn]);
  const exit=chamber?.exit||point(0,(count-1)*H,bare?60:house?18:ship?24:13);
+ const initial={...spawn},goal={...exit};
+ const oldRooms=corridor?zones.filter(r=>!districts.rooms.some(list=>list.includes(r))):zones;
+ function resumeCheckpoint(level){
+  const ch=host.UTChapters?.get(level);
+  if(!corridor||ch?.kind!==kind)return false;
+  checkpoint=host.UTChapters.station(level,initial,goal);
+  const c=checkpoint;
+  if(c.extension){
+   c.pads=districts.banks[c.zone];
+   c.rooms=districts.rooms[c.zone];
+   c.food=[c.pads];c.ammo=c.pads.filter((p,i)=>i%3===0);
+   c.foam=[9,20,34,45].map((t,i)=>[i%2?1.18:-1.18,corridor.Z(c.zone*52+t)]);
+  }
+  Object.assign(spawn,c.from);Object.assign(exit,c.target);
+  if(upperInaccessible)exit.y=0;
+  if(topologyRevision){spawn.y=projectGround(spawn).y;exit.y=projectGround(exit).y}
+  encounterSites.clear();
+  if(house&&c.extension)openSectorGate();
+  if(!c.extension&&level!==1)activeSpawns=spawns;
+  update(0,[spawn]);
+  return true;
+ }
+ if(corridor&&!options.training)resumeCheckpoint(options.level||corridor.first);
  const direction=host.UTDirection?.create({
   T,kind,layers,resources,H,spawn,free,doors,roomTelevision,sectorGate,lift,parliamentStage,
   low:()=>lowQuality,enableTextures:img
@@ -3598,13 +3670,13 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   demolition?.apply(missing);
   if(out?.cells.length)fx?.debris(out,out.cells[0]);
  }
- return {structuralStrike,get destructionActive(){return !!demolition?.active},get ruins(){return !!demolition?.ruins},
-  destructionStats:()=>demolition?.stats(),spawn,direction,bindCoopPartner,bindReplica,sceneFrame,validScene,applyScene,parliamentStage,presidencyFlag:chamber?.presidencyFlag,get spawns(){return activeSpawns},sectorGate,openSectorGate,sectorAt,foodSites,
+ return {resumeCheckpoint,get checkpoint(){return checkpoint},get districts(){return districts},structuralStrike,get destructionActive(){return !!demolition?.active},get ruins(){return !!demolition?.ruins},
+  destructionStats:()=>demolition?.stats(),spawn,direction,bindCoopPartner,bindReplica,sceneFrame,validScene,applyScene,parliamentStage,presidencyFlag:chamber?.presidencyFlag,get spawns(){return checkpoint?.pads||activeSpawns},sectorGate,openSectorGate,sectorAt,get foodSites(){return checkpoint?.food||foodSites},
   projectGround,get upperInaccessible(){return upperInaccessible},get topologyRevision(){return topologyRevision},
   floorIndexAt:nearestStorey,roofTopY,planBossDrop,breachBossFloor,
   bloodProbe,bloodDistance,bloodFloor,bloodPoolRadius,get floorRevision(){return floorRevision},
   walkableTileMask,tile,hasCeiling,isPerimeterSafe,safeZones,lift,unlockLift,liftTarget,recoverLanding,get activeStage(){return activeStage},
-  akAmmoSpawns,spawnSites,canSpawnAt,stairs,doors,landmarks,exit,rooms:zones,lightSites,kind,storeys:count,setLowQuality,setGlow,bloodStreak,move,pushOut,support,footHeight,isHoleAt,update,route,prepareRoutes:makeGraph,clearLine,wavePath,rayDistance,cameraCast,room,probe,shoot,blast,breakProp,scorch,bloodMark,bloodStain,storeyHeight:H,R_PLAYER,
+  get akAmmoSpawns(){return checkpoint?.ammo||akAmmoSpawns},spawnSites,canSpawnAt,stairs,doors,landmarks,exit,get rooms(){return checkpoint?.rooms||oldRooms},lightSites,kind,storeys:count,setLowQuality,setGlow,bloodStreak,move,pushOut,support,footHeight,isHoleAt,update,route,prepareRoutes:makeGraph,clearLine,wavePath,rayDistance,cameraCast,room,probe,shoot,blast,breakProp,scorch,bloodMark,bloodStain,storeyHeight:H,R_PLAYER,
   _props:destructibleProps,_floorCells:floorCells,_stairZones:stairZones,_doorZones:doorZones,dispose};
 }
 host.ArcWorld={create,receiveAsset:(id,bytes)=>encoded.set(id,bytes)};

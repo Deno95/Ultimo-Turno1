@@ -6,7 +6,8 @@
 function create(env){
  const {T,kind,W,D,H,count,batches,panels,props,solids,slabs,doors,verticalRefs,verticalSolids}=env;
  const parliament=kind==='parliament',ship=kind==='ship';
- const nx=Math.ceil(2*W/3),nz=Math.ceil(2*D/3),dx=2*W/nx,dz=2*D/nz,N=nx*nz;
+ const length=D+(env.front??D);
+ const nx=Math.ceil(2*W/3),nz=Math.ceil(length/3),dx=2*W/nx,dz=length/nz,N=nx*nz;
  const grid={nx,nz,dx,dz,x0:-W,z0:-D},clamp=(n,a,b)=>Math.max(a,Math.min(n,b));
  const ix=x=>clamp(Math.floor((x+W)/dx),0,nx-1),iz=z=>clamp(Math.floor((z+D)/dz),0,nz-1);
  const level=y=>parliament?+(y>=6.8):clamp(Math.floor((y+.34)/H),0,count);
@@ -17,7 +18,7 @@ function create(env){
  });
  const at=(x,k,z)=>cells[k*N+iz(z)*nx+ix(x)];
  const gone=(x,y,z)=>at(x,level(y),z).lost;
- const fx=host.UTCollapseFX?.create({T,root:env.root,kind,ground:env.ground});
+ const fx=host.UTCollapseFX?.create({T,root:env.root,kind,ground:env.ground,low:env.low,onCollapse:env.onCollapse});
  const key=r=>r.k+'|'+r.key+'|'+r.index,owned=new Set(),children=new Map();
  let time=0,broken=0,ruins=false,cache=null,pending=[],nextImpact=0;
  const damaged=new Set(),base=[],dirtyPanels=new Set(),dirtyBounds=new Set();
@@ -120,7 +121,7 @@ function create(env){
  // A slab spans to its local supports. Record its initial load distribution
  // once so unsupported wings cannot magically transfer to the opposite facade.
  for(const b of cells)if(b.k&&b.hull){
-  const pool=anchors[b.k-1].slice().sort((a,c)=>dist2(b,a)-dist2(b,c));
+  const pool=anchors[b.k-1].filter(a=>!env.district||env.district(a.z)===env.district(b.z)).sort((a,c)=>dist2(b,a)-dist2(b,c));
   if(!pool.length)continue;
   const limit=dist2(pool[0],b)+3.5;
   for(const a of pool.slice(0,8)){
@@ -204,7 +205,7 @@ function create(env){
   damaged.clear();
  }
  function solve(origin){
-  const flatten=base.length&&base.every(a=>a.lost);
+  const flatten=base.length&&base.every(a=>a.lost)&&(!env.district||anchors[0].every(a=>a.lost));
   for(const b of cells){
    if(b.lost||!b.k&&!flatten)continue;
    const under=cells[b.i-N];
@@ -254,15 +255,85 @@ function create(env){
   const r=Math.hypot(x,z);
   if(r>.001){b.dx=x/r;b.dz=z/r}
  }
+ // The baked matrices never change when hide() removes a collision owner.
+ // Snapshot those matrices, including their original tint, before detaching.
+ function surface(ref,matrix){
+  if(!ref)return;
+  const source=env.instanceMesh?.(ref),row=batches[ref.k]?.get(ref.key)?.[ref.index];
+  if(!source||!row)return;
+  return {source,key:ref.key.split(':',2).join(':'),matrix:matrix||row[0],color:new T.Color(row[1])};
+ }
+ function face(ref,x,y,z,w,h,d){
+  return surface(ref,new T.Matrix4().makeScale(w,h,d).setPosition(x,y,z));
+ }
+ function strip(P,first,end){
+  const start=P.a+P.cw*first,stop=P.a+P.cw*end,skin=[];
+  // Reuse the surviving rectangles computed for collision by the last
+  // perforation. This keeps holes, the baseboard and the exact opening.
+  for(const a of P.solid.parts||[P.solid]){
+   const l=Math.max(start,P.along?a.x1:a.z1),r=Math.min(stop,P.along?a.x2:a.z2);
+   if(r-l<.0001)continue;
+   const u=(l+r)/2,x=P.along?u:P.fix,z=P.along?P.fix:u;
+   skin.push(face(P.body,x,(a.y1+a.y2)*.5,z,P.along?r-l:P.thick,a.y2-a.y1,P.along?P.thick:r-l));
+   if(a.y1<=P.y0+.001){
+    const h=P.converted?P.ch:.075;
+    skin.push(face(P.trim,x,P.y0+(P.converted?h*.5:.1),z,P.along?r-l:P.thick+.052,h,P.along?P.thick+.052:r-l));
+   }
+  }
+  return skin;
+ }
+ // Keep adjoining pieces together, so narrow details like rail posts,
+ // facade sills and piping aren't converted to individual plain blocks.
+ function assemblies(b,drop){
+  const cargo=new Map(),groups=[],plate=[];
+  for(const a of b.refs){
+   if(!env.visible(a.ref))continue;
+   const {anchor,x,y,z,w,h,d}=a;
+   if(anchor){
+    let items=cargo.get(anchor);
+    if(!items){items=[];cargo.set(anchor,items)}
+    items.push(a);continue;
+   }
+   if(a.slab||b.hull&&y-h/2>=b.hull.y1-.52&&y+h/2<=b.hull.y2+1.3&&
+      (h<.17||Math.min(w,d)<.13)){
+    plate.push(a);continue;
+   }
+   if(a.type==='lampPool')continue;
+   const l=x-w/2,r=x+w/2,f=z-d/2,t=z+d/2,lo=y-h/2,hi=y+h/2;
+   let group=groups.find(g=>l<g.r+.18&&r>g.l-.18&&f<g.t+.18&&t>g.f-.18&&lo<g.hi+.22&&hi>g.lo-.22);
+   if(!group){
+    group={l,r,f,t,lo,hi,dominant:a,volume:0,skin:[]};groups.push(group);
+   }
+   group.skin.push(surface(a.ref));
+   if(w*h*d>group.volume){group.dominant=a;group.volume=w*h*d}
+   group.l=Math.min(group.l,l);group.r=Math.max(group.r,r);
+   group.f=Math.min(group.f,f);group.t=Math.max(group.t,t);
+   group.lo=Math.min(group.lo,lo);group.hi=Math.max(group.hi,hi);
+  }
+  if(b.hull&&plate.length){
+   const s=b.hull,w=s.x2-s.x1,d=s.z2-s.z1;
+   const top=plate.find(a=>a.type.startsWith('floor_'))||plate[0];
+   drop('slab',(s.x1+s.x2)/2,(s.y1+s.y2)/2,(s.z1+s.z2)/2,w,Math.max(.15,s.y2-s.y1),d,
+    top.color,ship?'metal':top.type,plate.map(a=>surface(a.ref)));
+  }
+  for(const [a,items] of cargo){
+   const center=items[0];
+   drop(a.d>1?'prop':'wall',a.x,center.y,a.z,a.w,a.h,a.d,center.color,'metal',
+    items.map(item=>surface(item.ref)),null,a.angle);
+  }
+  for(const g of groups){
+   const {l,r,f,t,lo,hi,dominant:a,skin}=g;
+   drop(hi-lo>1.3?'wall':'prop',(l+r)/2,(lo+hi)/2,(f+t)/2,r-l,hi-lo,t-f,a.color,a.type,skin);
+  }
+ }
  function collapse(b,animate,replica){
   let order=0;
-  const drop=(kind,x,y,z,w,h,d,color,material)=>{
-   if(animate&&w*h*d>.008)fx?.drop({x,y,z,w,h,d,color,material,kind,dx:b.dx,dz:b.dz,seed:9173*(b.i+1)+ ++order});
+  const drop=(kind,x,y,z,w,h,d,color,material,skin,node,yaw=0)=>{
+   if(animate&&(w*h*d>.005||node))fx?.drop({x,y,z,w,h,d,color,material,kind,skin,node,yaw,dx:b.dx,dz:b.dz,seed:9173*(b.i+1)+ ++order});
   };
+  if(animate&&fx)assemblies(b,drop);
   if(b.hull){
-   const s=b.hull,w=s.x2-s.x1,d=s.z2-s.z1;
-   drop('slab',(s.x1+s.x2)/2,(s.y1+s.y2)/2,(s.z1+s.z2)/2,w,Math.max(.15,s.y2-s.y1),d,
-    ship?0x637581:kind==='house'?0xc1aa92:0xa7a49d,ship?'metal':'concrete');
+   const s=b.hull;
    const lower=cells[b.i-N];
    if(!replica&&lower&&!lower.lost&&!lower.load){
     // Impact on unsupported contents, timed to the fall of the slab.
@@ -276,7 +347,8 @@ function create(env){
    }
    if(!removed)continue;
    const w=(end-first)*P.cw,u=P.a+(first+end)*.5*P.cw;
-   drop('wall',P.along?u:P.fix,P.y0+P.h/2,P.along?P.fix:u,P.along?w:P.thick,P.h,P.along?P.thick:w,P.color,P.finish);
+   drop('wall',P.along?u:P.fix,P.y0+P.h/2,P.along?P.fix:u,P.along?w:P.thick,P.h,P.along?P.thick:w,
+    P.color,P.finish,animate?strip(P,first,end):null);
    dirtyPanels.add(P);
   }
   for(const entry of b.solids){
@@ -285,27 +357,24 @@ function create(env){
   }
   for(const q of b.props){
    const a=q.bounds;
-   if(!q.destroyed&&a)drop('prop',(a.x1+a.x2)/2,(a.y1+a.y2)/2,(a.z1+a.z2)/2,a.x2-a.x1,a.y2-a.y1,a.z2-a.z1,q.tint??0x88664f,q.materialType);
+   if(animate&&!q.destroyed&&a)drop('prop',(a.x1+a.x2)/2,(a.y1+a.y2)/2,(a.z1+a.z2)/2,
+    a.x2-a.x1,a.y2-a.y1,a.z2-a.z1,q.tint??0x88664f,q.materialType,q.instanceRefs.map(ref=>surface(ref)),q.meshRoot);
    env.removeProp(q);
   }
   for(const d of b.doors)for(const l of d.leaves)if(!l.broken){
-   drop('wall',d.x,d.y+1.15,d.z,d.along?d.wide:.12,2.3,d.along?.12:d.wide,l.tone,l.wood?'wood':'metal');
+   const yaw=l.pivot.rotation.y;
+   drop('wall',l.px+Math.cos(yaw)*l.lw/2,d.y+1.15,l.pz-Math.sin(yaw)*l.lw/2,l.lw,2.3,.105,
+    l.tone,l.wood?'wood':'metal',null,l.pivot,yaw);
    env.removeDoor(l);
   }
-  let tiny=0;
-  for(const {ref,x,y,z,w,h,d,color,type,slab,anchor} of b.refs){
-   if(!env.visible(ref))continue;
-   env.hide(ref);
-   if(anchor){
-    if(animate&&x===anchor.x&&z===anchor.z&&Math.abs(h-anchor.h)<.001){
-     fx?.drop({kind:anchor.d>1?'prop':'wall',x,y,z,w:anchor.w,h,d:anchor.d,yaw:anchor.angle,
-      color,material:'metal',dx:b.dx,dz:b.dz,seed:9173*(b.i+1)+ ++order});
-    }
-    continue;
+  for(const {ref} of b.refs)if(env.visible(ref))env.hide(ref);
+  for(const node of b.nodes){
+   if(animate&&node.visible){
+    const {x,y,z}=node.position;
+    drop('prop',x,y,z,.95,.32,.045,node.material?.color??0x917d65,'metal',null,node);
    }
-   if(!slab&&(h>1.3||w*d*h>.22||tiny++<2))drop(h>1.3?'wall':'prop',x,y,z,w,h,d,color,type);
+   node.visible=false;
   }
-  for(const node of b.nodes)node.visible=false;
   for(const L of b.sites)L.destroyed=true;
  }
  function commit(batch,replica){
@@ -331,7 +400,7 @@ function create(env){
   if(instant)for(const b of batch)if(b.hull||b.load||b.props.length||b.strips.length){
    fx?.restore?.(b.x,b.k*H,b.z,dx,dz,b.i+1);
   }
-  if(time>=nextImpact&&batch.length<48){
+  if(!env.onCollapse&&time>=nextImpact&&batch.length<48){
    const q=batch.find(b=>b.hull||b.load);
    if(q){env.noise(q.x,q.k*H,q.z);nextImpact=time+.14}
   }
@@ -375,7 +444,11 @@ function create(env){
   return {broken,total:cells.length,loads:base.length,standing:base.filter(b=>!b.lost).length,
     fallenSlabs:cells.filter(b=>b.hull&&b.lost).length,queued:pending.length,...fx?.stats()};
  }
- return {grid,gone,hit,drop:spec=>fx?.drop(spec),blast,trace,bindNodes,checkPanel,update,encode,apply,valid,stats,
+ function drop(spec){
+  if(spec.ref)spec.skin=[face(spec.ref,spec.x,spec.y,spec.z,spec.w,spec.h,spec.d)];
+  fx?.drop(spec);
+ }
+ return {grid,gone,hit,drop,blast,trace,bindNodes,checkPanel,update,encode,apply,valid,stats,
   children:r=>children.get(key(r)),get active(){return broken>0},get ruins(){return ruins},dispose:()=>fx?.dispose()};
 }
 host.UTDemolition={create};

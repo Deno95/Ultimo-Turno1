@@ -3,7 +3,11 @@
  * in full. Stationary ragdolls are cached and refreshed on a staggered schedule. */
 (function(host){
   'use strict';
-  const T=host.THREE,VERSION=5,MAX_EVENTS=96,STRIDE=32,PROP_BITS=30;
+  const T=host.THREE,VERSION=6,MAX_EVENTS=96,STRIDE=32,PROP_BITS=30;
+  // Positions and airborne effects use different envelopes. A projectile
+  // may leave the walkable district. Angular and rig limits stay unchanged.
+  const MAP_CM=16000,FX_CM=22400;
+  const position=(a,i,h,v)=>int(a[i],-h,h)&&int(a[i+1],-v,v)&&int(a[i+2],-h,h);
   const PLAYER=-1000; // Player wounds encode PLAYER minus the authoritative seat.
   const PROP=1,PIN=2,EXTRA=4,ELITE=8,RUNNER=16,BOSS=32,FALL=64,RAG=128,BAAL=256;
   const SHOT=1,WOUND=2,SPEECH=3,HURT=4,LENS=5,RELOAD=6,HIT=7,KILL=8,BURST=9,CAST=10,SPLASH=11,PICKUP=12,CRUMBLE=13;
@@ -21,7 +25,7 @@
   function channel(game){
     let c=sources.get(game);
     if(!c){
-      c={frame:0,event:0,log:[],slots:new WeakMap(),next:game.total+2,cache:[]};
+      c={frame:0,event:0,log:[],slots:new WeakMap(),next:game.total+2,cache:[],holes:[],breaches:[]};
       sources.set(game,c);
     }
     return c;
@@ -102,6 +106,26 @@
     }else c.cache[slot]=null;
     actors.push(row);
   }
+  // Panel wounds and broken floor cells are cumulative. Send a changed row
+  // immediately and repeat it for three ticks. Stagger older rows across ten
+  // packets, so a dropped update self-heals without expensive keyframe bursts.
+  // Never elide the structural mask, moving doors, lift or initial/resume frame.
+  function scenePacket(c,world,delta){
+    const packet=world.sceneFrame();
+    if(!delta)return packet;
+    const t=c.frame;
+    packet[1]=packet[1].filter(row=>{
+      const id=row[0];
+      // recordDamage replaces its immutable array on every change.
+      if(c.holes[id]?.row!==row)c.holes[id]={row,at:t};
+      return t-c.holes[id].at<3||(id+t)%10===0;
+    });
+    packet[2]=packet[2].filter(id=>{
+      if(!c.breaches[id])c.breaches[id]=t;
+      return t-c.breaches[id]<3||(id+t)%10===0;
+    });
+    return packet;
+  }
   function snapshot(game,world,delta=false){
     const c=channel(game),actors=[],broken=[],shots=[],visuals=[],bolts=[];
     c.frame++;
@@ -141,7 +165,7 @@
       const w=game.waves[slot];
       if(w?.active)(fronts??=[]).push([slot,q(w.x),q(w.y),q(w.z),q(wrapped(w.yaw),1000),q(w.distance),+!!w.flaming]);
     }
-    return {v:VERSION,f:fronts,t:c.frame,l:game.level,w:world.sceneFrame(),p:game.pickupFrame(),c:visuals,o:bolts,
+    return {v:VERSION,f:fronts,t:c.frame,l:game.level,w:scenePacket(c,world,delta),p:game.pickupFrame(),c:visuals,o:bolts,
       z:game.hazardFrame?.()??[0,[],[],[]],
       g:+!!world.sectorGate?.open,x:+!!game.exitMarker,a:actors,b:broken,s:shots,e:c.log.map(x=>x.a)};
   }
@@ -165,7 +189,7 @@
       if(slot>=total+2){
         if(flags&PROP?!int(id,-208,-201):!int(id,9000,9003))return false;
       }else if(slot!==id||slot===total+1&&!boss)return false;
-      for(let j=6;j<9;j++)if(!int(a[j],-6400,6400))return false;
+      if(!position(a,6,MAP_CM,6400))return false;
       for(let j=18;j<a.length;j++)if(!int(a[j],-2000,2000))return false;
       seen[slot]=1;
     }
@@ -179,33 +203,35 @@
       const bit=1<<(s[0]%STRIDE);
       if((s[0]<STRIDE?used:rivalUsed)&bit)return false;
       if(s[0]<STRIDE)used|=bit;else rivalUsed|=bit;
-      for(let i=1;i<8;i++)if(!int(s[i],-12000,12000))return false;
+      if(!position(s,1,FX_CM,12000))return false;
+      for(let i=4;i<8;i++)if(!int(s[i],-12000,12000))return false;
       if(Math.abs(Math.hypot(s[4],s[5],s[6],s[7])-1000)>2)return false;
     }
     for(const s of frame.c){
       if(!Array.isArray(s)||s.length!==10||!int(s[0],0,cues.length-1)||!cues[s[0]])return false;
-      for(let i=1;i<8;i++)if(!int(s[i],-12000,12000))return false;
+      if(!position(s,1,FX_CM,12000))return false;
+      for(let i=4;i<8;i++)if(!int(s[i],-12000,12000))return false;
       if(!int(s[8],0,100)||!int(s[9],0,0xffffff))return false;
     }
     for(const s of frame.o){
       if(!Array.isArray(s)||s.length!==4||!int(s[0],0,count*8-1))return false;
-      for(let i=1;i<4;i++)if(!int(s[i],-12000,12000))return false;
+      if(!position(s,1,FX_CM,12000))return false;
     }
     let prior=0;
     const lastGun=host.ArcCombat.order.length-1;
     for(const a of frame.e){
       if(!Array.isArray(a)||!int(a[0],prior+1,2147483647)||!int(a[1],1,lengths.length-1)||a.length!==lengths[a[1]])return false;
       for(let i=2;i<a.length;i++){
-        const max=a[1]===WOUND&&(i===4||i===5)?100000:a[1]===PICKUP&&i===4?17000:12000;
-        if(!int(a[i],-12000,max))return false;
+        const limit=a[1]===WOUND&&(i===4||i===5)?100000:a[1]===PICKUP&&i===4?17000:FX_CM;
+        if(!int(a[i],-FX_CM,limit))return false;
       }
       if(personal(a[1])&&!int(a[a.length-1],1,count-1))return false;
       if(a[1]===SWING&&(!int(a[2],0,count-1)||!int(a[3],0,3)||!int(a[4],0,1)))return false;
-      if(a[1]===WAVE&&(!int(a[2],0,count-1)||!int(a[3],0,1)||!int(a[4],-6400,6400)||!int(a[5],-6400,6400)||!int(a[6],-6400,6400)))return false;
+      if(a[1]===WAVE&&(!int(a[2],0,count-1)||!int(a[3],0,1)||!position(a,4,FX_CM,6400)))return false;
       if(a[1]===CUT){
         if(!int(a[2],0,total+recipes.length-1)&&!int(a[2],9000,9003))return false;
         if(!int(a[3],0,7)||!int(a[4],0,64*count-1)||((a[4]&SPLIT)&&!(a[4]&KILLED))||!int(a[17],-3142,3142))return false;
-        for(let i=5;i<=10;i++)if(Math.abs(a[i])>6400)return false;
+        if(!position(a,5,MAP_CM,6400)||!position(a,8,MAP_CM,6400))return false;
         for(let i=11;i<=14;i+=3)if(Math.abs(Math.hypot(a[i],a[i+1],a[i+2])-1000)>2)return false;
       }
       if(a[1]===WOUND){
@@ -475,7 +501,7 @@
       for(const row of rows){
         if(!Array.isArray(row)||row.length!==7||!int(row[0],prior+1,15)||!swords[row[0]&3]||
            !int(row[4],-3142,3142)||!int(row[5],0,host.UTSword.waveRange*100)||!int(row[6],0,1))return false;
-        for(let i=1;i<=3;i++)if(!int(row[i],-6400,6400))return false;
+        if(!position(row,1,FX_CM,6400))return false;
         prior=row[0];
       }
       return true;

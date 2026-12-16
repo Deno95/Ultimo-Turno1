@@ -82,7 +82,7 @@
     }`
   });
  }
- function create({T,root,kind,ground}){
+ function create({T,root,kind,ground,onCollapse,low=()=>false}){
   let disposed=false,ready=false,panels,fragments,rubble,clouds,stone,mist;
   const bodies=[],pieces=[],settled=[],dust=[];
   const vec=new T.Vector3(),scale=new T.Vector3(),q=new T.Quaternion(),m=new T.Matrix4();
@@ -90,6 +90,16 @@
   const clay=new T.Color(0xa16042),mortar=new T.Color(0x958c7c),powder=new T.Color(0xc9bdab);
   const sample=(x,z,y)=>ground?.(x,z,y)??0;
   let seed=81253,dirty=false,seen=0,recheck=0,pressure=0;
+  // Capture real physical contacts. A floor with dozens of tiles contributes
+  // one strong event per material and phase per render frame.
+  const events=new Map();
+  function cue(phase,b,material=b.type){
+   if(!onCollapse||!b.mass)return;
+   const key=phase+material,impact=phase==='impact';
+   const energy=clamp(b.mass*(impact?.54+.084*Math.abs(b.vy):phase==='detach'?.8:1),.05,1);
+   if(events.get(key)?.energy>=energy)return;
+   events.set(key,{phase,material,x:b.x,y:impact?b.floor:b.y,z:b.z,energy});
+  }
   function batch(name,geometry,material,cap){
    const mesh=new T.InstancedMesh(geometry,material,cap);
    mesh.name=name;mesh.count=0;mesh.visible=false;mesh.frustumCulled=false;
@@ -109,25 +119,145 @@
   }
   function resize(mesh,count){
    mesh.visible=count>0;mesh.count=count;
-   if(count)mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true;
+   // Only the occupied prefix changes. Don't upload the entire pool for
+   // a single swaying fixture, especially on mobile WebGL.
+   if(count)for(const attr of [mesh.instanceMatrix,mesh.instanceColor]){
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(0,count*attr.itemSize);
+    attr.needsUpdate=true;
+   }
   }
   function paint(mesh,i,b){
    vec.set(b.x,b.y,b.z);scale.set(b.w,b.h,b.d);
    mesh.setMatrixAt(i,m.compose(vec,b.q,scale));mesh.setColorAt(i,b.color);
   }
+  // Reuse the map's authored geometry, lighting shaders and texture sets.
+  // Only transforms change while a section is airborne. Pool by material
+  // and geometry rather than drawing a clone for every tread, rib or tile.
+  const skins=new Map(),one=new T.Vector3(1,1,1),inv=new T.Matrix4(),local=new T.Matrix4();
+  const motion=new T.Matrix4(),pos=new T.Vector3(),tileCenter=new T.Vector3();
+  let overlays=0,skinCount=0,skinBudget=0;
+  const align=(a)=>Math.abs(a[1])+Math.abs(a[2])+Math.abs(a[4])+Math.abs(a[6])+Math.abs(a[8])+Math.abs(a[9])<.0001;
+  function capture(p,spec){
+   if(!spec.skin?.length&&!spec.node)return;
+   inv.compose(pos.set(p.x,p.y,p.z),p.q,one).invert();
+   if(spec.skin?.length){
+    p.skin=[];
+    for(const s of spec.skin){
+     if(!s?.source?.geometry||!s.matrix)continue;
+     const matrix=new T.Matrix4().multiplyMatrices(inv,s.matrix);
+     p.skin.push({source:s.source,key:s.key,matrix,color:s.color,
+      box:s.source.geometry.type==='BoxGeometry'&&align(matrix.elements)});
+     if(p.skin.length>=128)break;
+    }
+   }
+   // Signs, hinged door leaves and imported furniture have unique UVs
+   // and local hierarchies. Keep a bounded number in flight as complete
+   // rigid assemblies. Their materials are still owned by the map.
+   if(spec.node&&overlays<(low()?4:10)){
+    const obj=spec.node.clone(true);
+    // Perforated door geometry is regenerated/disposed by the standing
+    // world immediately after detachment. Preserve its exact openings.
+    if(spec.node.isGroup)obj.traverse(child=>{
+     if(child.isMesh&&!child.isInstancedMesh&&child.geometry.type==='BufferGeometry'){
+      child.geometry=child.geometry.clone();
+      child.userData.detachedGeometry=true;
+     }
+    });
+    obj.visible=true;
+    obj.updateMatrix();
+    p.objLocal=new T.Matrix4().multiplyMatrices(inv,obj.matrix);
+    obj.matrixAutoUpdate=false;
+    p.obj=obj;overlays++;
+    root.add(obj);
+   }
+  }
+  function release(p){
+   p.skin=null;
+   if(p.obj){
+    p.obj.traverse(child=>{
+     if(child.isInstancedMesh)child.dispose();
+     if(child.userData.detachedGeometry)child.geometry.dispose();
+    });
+    root.remove(p.obj);p.obj=p.objLocal=null;overlays--;
+   }
+  }
+  function surface(s){
+   let group=skins.get(s.key);
+   if(!group){
+    if(skins.size>=28)return null;
+    const src=s.source;
+    const cap=s.key.startsWith('box:floor_')||s.key==='box:matte'||s.key==='box:metal'?2048:
+     s.key.startsWith('box:')?768:256;
+    const mesh=batch('Collapse skin · '+s.key,src.geometry,src.material,cap);
+    mesh.castShadow=src.castShadow;mesh.receiveShadow=src.receiveShadow;
+    group={mesh,count:0,cap};
+    skins.set(s.key,group);
+   }
+   return group;
+  }
+  function paintSkin(b){
+   motion.compose(pos.set(b.x,b.y,b.z),b.q,one);
+   if(b.obj){
+    b.obj.matrix.multiplyMatrices(motion,b.objLocal);
+    b.obj.matrixWorldNeedsUpdate=true;
+   }
+   const before=skinCount;
+   if(b.skin)for(const s of b.skin){
+    if(skinCount>=skinBudget)break;
+    const group=surface(s);
+    if(!group||group.count>=group.cap)continue;
+    const {mesh,count}=group;
+    mesh.material=s.source.material;
+    mesh.setMatrixAt(count,local.multiplyMatrices(motion,s.matrix));
+    mesh.setColorAt(count,s.color);
+    group.count++;skinCount++;
+   }
+   return skinCount>before||!!b.obj;
+  }
   function draw(mesh,items){
-   for(let i=0;i<items.length;i++)paint(mesh,i,items[i]);
-   resize(mesh,items.length);
+   let n=0;
+   for(const b of items){
+    if((b.skin||b.obj)&&paintSkin(b))continue;
+    paint(mesh,n++,b);
+   }
+   resize(mesh,n);
+  }
+  // Clip each layer separately in the panel's original frame. No filled
+  // boxes over old holes. Curved/angled details follow their parent shard.
+  function cut(p,b,center,nx,ny,nz){
+   if(!p.skin?.length)return true;
+   const offset=[center.x,center.y,center.z],counts=[nx,ny,nz];
+   b.skin=[];
+   next:for(const s of p.skin){
+    const a=s.matrix.elements,clipped=local.copy(s.matrix).elements;
+    for(let i=0;i<3;i++){
+     const v=a[12+i],d=offset[i],len=Math.abs(a[i*5]);
+     clipped[12+i]-=d;
+     if(counts[i]===1)continue;
+     if(!s.box||len<.025){
+      if((v<0)!==(d<0))continue next;
+      continue;
+     }
+     const start=d<0?v-len/2:Math.max(0,v-len/2),end=d<0?Math.min(0,v+len/2):v+len/2;
+     if(end-start<.0001)continue next;
+     clipped[i*5]=Math.sign(a[i*5])*(end-start)*.992;
+     clipped[12+i]=(start+end)*.5-d;
+    }
+    b.skin.push({source:s.source,key:s.key,matrix:local.clone(),color:s.color});
+   }
+   return b.skin.length>0;
   }
   // Recycling keeps a large collapse from continuously allocating objects.
   const spare=[];
   function take(source){
    const b=spare.pop()||{color:new T.Color(),q:new T.Quaternion(),axis:new T.Vector3()};
    b.seed=source?rand(source)*4294967296>>>0:1;
-   b.age=b.vx=b.vy=b.vz=b.speed=b.bounces=0;b.q.identity();
+   b.age=b.vx=b.vy=b.vz=b.speed=b.bounces=b.mass=0;b.q.identity();
    return b;
   }
   function remove(items,i){
+   release(items[i]);
    spare.push(items[i]);items[i]=items[items.length-1];items.pop();
   }
   function cloud(p,x,y,z,size){
@@ -195,6 +325,7 @@
     b.floor=sample(b.x,b.z,Math.max(floor+.03,p.y+vec.y));
     b.y=Math.max(b.floor+b.h*.5,p.y+vec.y);
     if(pieces.length>=FRAGMENTS||!impact){settle(b,b.floor);spare.push(b);continue}
+    if(!i){b.mass=p.mass*.56;b.type=p.type}
     const v=.48+rand(b)*1.9;
     b.vx=Math.cos(a)*v+p.vx*.35;b.vz=Math.sin(a)*v+p.vz*.35;
     b.vy=.5+rand(b)*1.8-Math.min(0,p.vy)*.1;
@@ -209,14 +340,19 @@
   }
   function fracture(p){
    const slab=p.kind==='slab',nx=p.w>1.3?2:1,ny=p.h>1.5?2:1,nz=p.d>1.3?2:1;
+   cue('fracture',p);
+   if(p.y-extent(p)<=p.floor+.025)cue('impact',p,p.floor<0?'water':p.type);
    cloud(p,p.x,p.y,p.z,1.1);
-   if(pieces.length>=FRAGMENTS*.78||p.kind==='prop'){scatter(p,pressure>80?3:7,true);return}
+   if(pieces.length>=FRAGMENTS*.78||p.kind==='prop'||p.obj){scatter(p,pressure>80?3:7,true);return}
    // Keep each fragment on the rotating surface and inherit v + omega x r.
    const rows=slab&&nx*nz===1?2:nx;
    for(let ix=0;ix<rows;ix++)for(let iy=0;iy<ny;iy++)for(let iz=0;iz<nz;iz++){
     const b=take(p);b.chunk=true;b.type=p.type;b.q.copy(p.q);b.color.copy(p.color);
+    b.mass=p.mass*.88;
     b.w=p.w/rows;b.h=p.h/ny;b.d=p.d/nz;
-    vec.set((ix+.5)*b.w-p.w*.5,(iy+.5)*b.h-p.h*.5,(iz+.5)*b.d-p.d*.5).applyQuaternion(p.q);
+    tileCenter.set((ix+.5)*b.w-p.w*.5,(iy+.5)*b.h-p.h*.5,(iz+.5)*b.d-p.d*.5);
+    if(!cut(p,b,tileCenter,rows,ny,nz)){release(b);spare.push(b);continue}
+    vec.copy(tileCenter).applyQuaternion(p.q);
     b.x=p.x+vec.x;b.y=p.y+vec.y;b.z=p.z+vec.z;
     b.floor=sample(b.x,b.z,Math.min(p.initialBase,b.y+.02));
     b.vx=p.vx+p.dx*p.speed*vec.y+rand(b)-.5;b.vz=p.vz+p.dz*p.speed*vec.y+rand(b)-.5;
@@ -237,8 +373,9 @@
    p.w=Math.max(.02,spec.w);p.h=Math.max(.02,spec.h);p.d=Math.max(.02,spec.d);
    p.kind=spec.kind;p.color.set(spec.color??0x998e80);
    const mat=String(spec.material||'').toLowerCase();
-   p.type=/wood|timber|teak|legno/.test(mat)?'wood':/glass|vetro/.test(mat)?'glass':
+   p.type=/wood|timber|teak|legno|walnut/.test(mat)?'wood':/glass|vetro/.test(mat)?'glass':
     /metal|steel|iron/.test(mat)||(!mat&&kind==='ship')?'metal':'masonry';
+   p.mass=clamp(Math.cbrt(p.w*p.h*p.d)*.83,.08,1);
    const dx=spec.dx||0,dz=spec.dz||0,len=Math.hypot(dx,dz);
    p.dx=len?dx/len:1;p.dz=len?dz/len:0;
    p.axis.set(p.dz,0,-p.dx);
@@ -255,6 +392,8 @@
     if(i<0){scatter(p,2,false);spare.push(p);return}
     scatter(bodies[i],2,false);remove(bodies,i);
    }
+   capture(p,spec);
+   cue('detach',p);
    bodies.push(p);
   }
   function tickBody(p,dt){
@@ -281,7 +420,7 @@
    const base=p.y-extent(p);
    if(base<=p.floor+.004)p.floor=sample(p.x,p.z,p.floor+.025);
    if(!slab&&!p.free&&p.kind==='wall')p.y=Math.max(p.y,p.floor+extent(p));
-   return p.angle>p.release+.18||p.age>1.1||
+   return (p.kind!=='prop'&&!p.obj&&p.angle>p.release+.18)||p.age>2.3||
     ((slab||p.free||p.kind==='prop')&&base<=p.floor+.004);
   }
   function tickPiece(b,dt){
@@ -291,9 +430,13 @@
    const radius=extent(b);
    if(b.y-radius>Math.max(0,b.floor)+.015&&b.age<4)return false;
    b.floor=sample(b.x,b.z,Math.max(0,b.floor)+.025);
-   if(b.floor<0)return b.y+radius<b.floor||b.age>=4;
+   if(b.floor<0){
+    if(b.y-radius<=b.floor&&b.mass){cue('impact',b,'water');b.mass=0}
+    return b.y+radius<b.floor||b.age>=4;
+   }
    if(b.y-radius>b.floor+.015&&b.age<4)return false;
    b.y=b.floor+radius;
+   if(b.mass){cue('impact',b);b.mass=0}
    if(b.chunk){
     cloud(b,b.x,b.floor+.1,b.z,1.4+rand(b));
     scatter(b,pressure>80?3:5,true);return true;
@@ -319,9 +462,16 @@
      if(tickPiece(b,delta))remove(pieces,i);
     }
    }
+   for(const g of skins.values())g.count=0;
+   skinCount=0;skinBudget=low()?1550:4200;
    draw(panels,bodies);draw(fragments,pieces);
+   for(const g of skins.values())if(g.mesh.count||g.count)resize(g.mesh,g.count);
    if(dirty){resize(rubble,settled.length);dirty=false}
    updateDust(elapsed);
+   if(events.size){
+    for(const cue of events.values())onCollapse(cue);
+    events.clear();
+   }
   }
   function restore(x,y,z,w,d,seed){
    if(disposed)return;
@@ -334,6 +484,10 @@
   function dispose(){
    if(disposed)return;disposed=true;
    if(!ready)return;
+   for(const b of bodies)release(b);
+   for(const b of pieces)release(b);
+   for(const {mesh} of skins.values()){root.remove(mesh);mesh.dispose()}
+   skins.clear();events.clear();
    for(const mesh of [panels,fragments,rubble,clouds]){root.remove(mesh);mesh.dispose()}
    panels.geometry.dispose();fragments.geometry.dispose();clouds.geometry.dispose();
    stone.dispose();mist.uniforms.puff.value.dispose();mist.dispose();

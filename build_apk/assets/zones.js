@@ -17,7 +17,7 @@
  };
  function sites(world){
   const stage=world.parliamentStage||4;
-  const plan=plans[world.kind]||[];
+  const plan=world.checkpoint?.foam||plans[world.kind]||[];
   const count=world.kind==='parliament'?stage===1?4:stage===2?6:8:plan.length;
   return plan.slice(0,count).map(([x,z,k=0,y=k*(world.storeyHeight||0)],index)=>{
    const p=new T.Vector3(x,y,z),center=new T.Vector3(x,y+.76,z);
@@ -369,7 +369,7 @@
   function validRows(values,cap,seconds){
    return Array.isArray(values)&&values.length<=cap&&values.every(v=>Array.isArray(v)&&
     (v.length===4||cap===FIRE_CAP&&v.length===5&&v[4]>=.2&&v[4]<=1.8)&&
-    v.every(x=>Number.isFinite(x)&&Math.abs(x)<=100)&&v[3]>0&&v[3]<=seconds);
+    v.every(x=>Number.isFinite(x)&&Math.abs(x)<=192)&&v[3]>0&&v[3]<=seconds);
   }
   function valid(packet){
    if(!Array.isArray(packet)||packet.length!==4)return false;

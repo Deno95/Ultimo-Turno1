@@ -5,15 +5,17 @@ const {gameStore}=require('./profile-fixture.cjs');
 const g=gameStore(undefined,true),T=g.THREE;
 const tick=(w,n,dt=.04)=>{for(let i=0;i<n;i++)w.update(dt,[])};
 function hinge(scene,side){
- const sections=scene.getObjectByName('Collapse sections'),m=new T.Matrix4(),v=new T.Vector3(),p=v.clone(),q=new T.Quaternion();
+ // Inspect the visible deck material itself, including its original tiles.
+ const sections=scene.getObjectByName('Collapse skin · box:floor_metal'),m=new T.Matrix4(),v=new T.Vector3(),p=v.clone(),q=new T.Quaternion();
+ assert(sections?.visible,'missing deck surface during collapse');
  let n=0;
  for(let i=0;i<sections.count;i++){
   sections.getMatrixAt(i,m);m.decompose(p,q,v);
-  if(v.x>1&&v.z>1&&v.y<.37&&p.y>2&&p.x*side>0){
+  if(v.x>.08&&v.z>.08&&v.y<.37&&p.y>2&&p.x*side>0){
    assert(q.z*side<0,'deck must roll towards the failed side');n++;
   }
  }
- assert(n>=5,'missing large deck pieces');return n;
+ assert(n>=20,'missing falling deck tiles');return n;
 }
 for(const side of [-1,1]){
  const scene=new T.Scene(),w=g.ArcWorld.create('ship',scene);

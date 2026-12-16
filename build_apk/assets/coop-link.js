@@ -4,7 +4,7 @@
  'use strict';
  // Game and resume protocols have different lifetimes. Negotiate the game
  // first so an older client cannot enter a map with different collision rules.
- const VERSION='UT/2.3/8',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
+ const VERSION='UT/2.4/9',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
  // Standalone WebViews and tests can establish a link before loading Three.
  const quotas=[12,24,36,42,48,54,60,66,72,72,77,82,86];
  const quota=(level,variant,count)=>host.ArcCombat?.coopQuota?.(level,variant,count)??
@@ -186,7 +186,7 @@
   async function load(s,continuing){
    try{
     const round=s.round;
-    s.localReady=s.paused=false;
+    s.localReady=s.paused=s.nextQueued=false;
     for(const p of s.peers)p.ready=false;
     s.phase='loading';s.deadline=now()+90000;
     const mate=s.roster[s.host?1:0];
@@ -258,8 +258,16 @@
   }
   function next(){
    const s=session;
-   if(s?.phase!=='result'||s.localReady||frozen(s))return false;
-   s.localSaw=s.roster[s.seat].saw&&localHero(s.local.id).saw;
+   if(s?.phase!=='result'||s.localReady||s.nextQueued)return false;
+   // A checkpoint is crossed together. If a link drops while the result
+   // travels, replay this request once the recovery barrier opens.
+   const chapter=s.won&&host.UTChapters?.get(s.level);
+   const crossing=chapter&&!chapter.final&&chapter.next===s.level+1;
+   if(frozen(s)){
+    if(!crossing)return false;
+    s.nextQueued=true;return true;
+   }
+   s.localSaw=s.roster[s.seat].saw&&(!!crossing||localHero(s.local.id).saw);
    if(!send(s,'next',s.localSaw))return false;
    s.localReady=true;readiness(s);return session===s;
   }
@@ -311,7 +319,10 @@
    }else if(s.phase==='loading'){
     s.deadline=now()+90000;
     loading(s);
-   }else if(s.phase==='result')readiness(s);
+   }else if(s.phase==='result'){
+    if(s.nextQueued){s.nextQueued=false;next()}
+    else readiness(s);
+   }
   }
   function sync(s,p,key,data,round){
    if(!Number.isSafeInteger(round)||round<1)return stop(s,INVALID);

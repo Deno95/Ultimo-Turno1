@@ -345,6 +345,7 @@ def later_levels(browser, origin):
         tap(page, "#homeArcade")
         tap(page, '[data-world="parliament"]')
         tap(page, '[data-level="13"]')
+        capture(page, "20-percorso-parlamento", "setup")
         tap(page, "#replayEnding")
         page.locator("#turnoEnding").wait_for()
         tap(page, ".endingSkip")
@@ -411,13 +412,42 @@ def tablet_play(browser,origin):
         tap(page, "#homeHeroes")
         tap(page, '#heroChoices [data-hero="salo"]')
         tap(page, "#backBtn")
+        # Observe the real main.js handoff. Only this disposable browser tab
+        # can resolve the preceding combat without running its full waves.
+        page.evaluate("""() => {
+            const create=ArcCombat.create;
+            ArcCombat.create=function(opts){
+                const game=create(opts);
+                if(opts.mode==='arcade'&&opts.level===2){
+                    window.previousDistrict=opts.world;
+                    window.advanceDistrict=()=>{
+                        opts.world.blast({x:8,y:1,z:29},1.7);
+                        opts.world.update(.04,[opts.player]);
+                        window.damageAtStop=opts.world.sceneFrame()[5];
+                        opts.onFinish(true,{...game.state(),score:1200});
+                    };
+                }
+                if(opts.mode==='arcade'&&opts.level===3)window.nextDistrict=opts.world;
+                return game;
+            };
+        }""")
         for world,level in (("ship",5),("office",8),("house",2)):
             tap(page, "#homeArcade")
             tap(page, f'[data-world="{world}"]')
             tap(page, f'[data-level="{level}"]')
+            if level==2:
+                capture(page, f"{DEVICE}-percorso", "setup")
             tap(page, "#startBtn")
             game_ready(page, "arcade", world, level)
             capture(page, f"{DEVICE}-{world}")
+            if level==2:
+                page.evaluate("() => advanceDistrict()")
+                game_ready(page, "arcade", "house", 3)
+                require(page.evaluate("""() => window.previousDistrict===window.nextDistrict &&
+                    nextDistrict.destructionActive && nextDistrict.sceneFrame()[5]===window.damageAtStop &&
+                    nextDistrict.spawn.z>72 && nextDistrict.checkpoint.title==='Porto' &&
+                    ArcGame.getSnapshot().player.z>72"""), "Mondo o danni persi al porto")
+                capture(page, f"{DEVICE}-porto")
             tap(page, "#pauseBtn")
             tap(page, "#leaveBtn")
             page.locator("#homeArcade").wait_for()

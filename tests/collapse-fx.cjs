@@ -19,6 +19,46 @@ function verify(root){
 }
 const matrix=(mesh,index=0)=>new T.Matrix4().fromArray(mesh.instanceMatrix.array,index*16);
 function run(fx,frames){for(let j=0;j<frames;j++)fx.update(1/60)}
+// A textured plate, a missing tile and a handrail follow the same hinge.
+// The gap stays open. After the split the original materials travel with
+// the individual shards until they touch down.
+{
+ const {root,fx,mesh}=fixture();
+ const surface=new T.MeshStandardMaterial({roughness:.31,metalness:.61,map:new T.Texture()});
+ const deck=new T.InstancedMesh(new T.BoxGeometry(),surface,2);
+ const post=new T.InstancedMesh(new T.CylinderGeometry(.5,.5,1,6),new T.MeshStandardMaterial(),1);
+ const left=new T.Matrix4().makeScale(1,.17,3).setPosition(-1,5.97,0);
+ const right=new T.Matrix4().makeScale(1,.17,3).setPosition(1,5.97,0);
+ const mast=new T.Matrix4().makeScale(.075,1.1,.075).setPosition(1.37,6.6,1);
+ const tint=new T.Color(0x958667);
+ const skin=[
+  {key:'box:deck',source:deck,matrix:left,color:tint},
+  {key:'box:deck',source:deck,matrix:right,color:tint},
+  {key:'cyl:rail',source:post,matrix:mast,color:new T.Color(0xf0ffb3)}
+ ];
+ let released=0;
+ for(const a of [deck.geometry,surface,post.geometry,post.material])a.addEventListener('dispose',()=>released++);
+ fx.drop({...slab,skin});fx.update(.0000001);
+ const a=mesh('skin · box:deck'),b=mesh('skin · cyl:rail');
+ assert.equal(a.material,surface);assert.equal(b.geometry,post.geometry);
+ assert.equal(a.count,2);assert.equal(b.count,1);assert.equal(mesh('sections').count,0);
+ const close=(a,b)=>a.elements.every((n,i)=>Math.abs(n-b.elements[i])<.0001);
+ assert(close(matrix(a),left)&&close(matrix(a,1),right)&&close(matrix(b),mast));
+ const color=new T.Color();a.getColorAt(0,color);
+ assert(Math.abs(color.r-tint.r)<.00001);
+ const relative=matrix(a).invert().multiply(matrix(b));
+ run(fx,12);assert(close(matrix(a).invert().multiply(matrix(b)),relative));
+ const simple=new T.MeshLambertMaterial();deck.material=simple;
+ run(fx,20);
+ assert.equal(a.material,simple);
+ assert.equal(a.count,4);
+ assert.equal(b.count,1,'mast duplicated at fracture');
+ assert.equal(mesh('fragments').count,0,'opaque proxies cover visible detail');
+ run(fx,240);verify(root);
+ assert(!a.visible&&!b.visible&&fx.stats().rubble>0);
+ fx.dispose();assert.equal(released,0,'shared source resources were disposed');
+ assert.equal(root.children.length,0);
+}
 // The supported edge initially stays in place and the opposite one descends.
 for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1],[Math.SQRT1_2,Math.SQRT1_2]]){
  const {root,fx,mesh}=fixture();

@@ -70,7 +70,7 @@ const window=Object.assign(new Target(),{navigator:{},performance:{now:()=>t},do
   ArcGame:{performance:()=>({profile:'medium',fps:53,frames:1240,seconds:22,p95Ms:35,over40Ms:100,worstMs:80})}});
 window.window=window;window.TurnoLAN={};window.UTRelay={available:()=>true};
 const ctx=vm.createContext(window);
-for(let f of ['three','roster','custom-hero','profile','actor-data','zones','combat','campaign-stills','campaign','wave-hud','ui'])vm.runInContext(fs.readFileSync(src+f+'.js','utf8'),ctx,{filename:f+'.js'});
+for(let f of ['three','roster','custom-hero','profile','actor-data','zones','combat','checkpoints','campaign-stills','campaign','wave-hud','ui'])vm.runInContext(fs.readFileSync(src+f+'.js','utf8'),ctx,{filename:f+'.js'});
 const ui=window.ArcUI;
 const click=id=>{assert.ok($(id),'Missing '+id);$(id).click()};
 let lastReq,pauses=0,tries=0,replays=0;
@@ -288,3 +288,53 @@ ui.coopStatus('waiting',{online:false,ip:'192.168.10.8',level:1,count:3,joined:1
 assert.equal($('coopRoomCode').textContent,'1111 2222');
 assert.equal($('coopRoomIP').textContent,'192.168.10.8');
 console.log('PASS: shared local code, individual online invitations, 3/4-player lobby');
+
+// A checkpoint retains its old progress ID in both campaigns. A single
+// selection board shows the correct route, title, action and save state.
+ui.openMenu();ui.setProgress(2);ui.setCoopProgress(1);
+assert.match($('continueWorld').textContent,/2\/3.*Via del Porto/);
+click('homeContinue');
+assert.equal(lastReq.level,2);
+assert.equal($('loadingWorld').textContent,'Via del Porto');
+ui.updateHUD({mode:'arcade',level:2,world:'house',room:'Via del Porto',exitRequired:true,exitDistance:14,wave:2});
+assert.match($('levelTag').textContent,/2\/3/);
+assert.equal($('countLabel').textContent,'Raggiungi il porto');
+ui.checkpoint(3,true);
+assert.match($('banner').textContent,/3\/3.*Porto/);
+ui.checkpoint(3,false);
+assert.doesNotMatch($('banner').textContent,/non riuscito/,'Duplicate checkpoint notice');
+ui.openMenu();click('homeArcade');
+const choice=(name,value)=>find($('panelBody'),e=>e.dataset[name]===String(value));
+assert.equal(choice('level',3).disabled,true);
+choice('world','office').click();
+assert.equal($('startBtn').disabled,true);
+assert.equal(choice('level',7).disabled,true);
+ui.setProgress(13);
+for(const c of window.UTChapters.all){
+ ui.openMenu();click('homeArcade');choice('world',c.kind).click();
+ const b=choice('level',c.level);assert.equal(b.disabled,false);b.click();
+ assert($('stageView').textContent.includes(c.title));
+ assert($('stageView').textContent.includes(c.objective));
+ assert.equal(choice('level',c.level).getAttribute('aria-pressed'),'true');
+ assert.equal(!!$('replayEnding'),c.duel);
+ click('startBtn');
+ assert.equal(lastReq.level,c.level);
+ assert.equal(lastReq.world,c.kind);
+ assert.equal($('stageView'),undefined);
+}
+ui.openMenu();click('homeCoop');click('coopStage');
+assert($('coopLevel2').disabled);
+assert($('coopWorld1').disabled);
+ui.back();ui.setCoopProgress(8);click('coopSize4');click('coopStage');
+assert($('stageView').textContent.includes('Centro dati'));
+assert($('stageView').textContent.includes('4 giocatori'));
+assert($('stageView').textContent.includes(window.ArcCombat.coopQuota(8,undefined,4)+' zombie'));
+assert($('coopLevel9').disabled);
+click('coopLevel7');click('coopSelect');
+assert.equal($('stageView'),undefined);
+assert.match($('coopStage').textContent,/Scalo merci/);
+ui.coopStatus('connected',{level:7,variant:'A',count:4});ui.showGame();
+ui.checkpoint(8,false);
+assert.match($('banner').textContent,/Salvataggio non riuscito/);
+assert.match($('banner').textContent,/Centro dati/);
+console.log('PASS: all campaign checkpoints, locked progress, HUD, loading, finale, co-op routing and save notice.');

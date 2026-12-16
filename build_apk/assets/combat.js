@@ -491,7 +491,7 @@
     place('shotgun',level>=6?3:2,candidates);
     place('akAmmo',level>=5?3:2,akCandidates.length?akCandidates:candidates);
     // Keep the same ten portions, distributed across the playable stages.
-    const menus=world.kind==='parliament'?[[0,1,2,0,1,0,1,2,0,3]]:world.lift?[[0,1,2,0],[0,1,2],[0,1,3]]:[[0,1,2,0,1],[0,1,2,0,3]];
+    const menus=world.checkpoint?.extension||world.kind==='parliament'?[[0,1,2,0,1,0,1,2,0,3]]:world.lift?[[0,1,2,0],[0,1,2],[0,1,3]]:[[0,1,2,0,1],[0,1,2,0,3]];
     for(const [sector,bank] of (world.foodSites||[]).entries()){
       if(!menus[sector])continue;
       const sites=bank.filter(p=>flat(p,start)>3.4&&world.canSpawnAt(p));
@@ -613,7 +613,7 @@
     const boxes=createAmmoDrops(world,group);
     let age=0;
     function validRow(r){
-      return Array.isArray(r)&&r.length===5&&r.every(Number.isFinite)&&Math.max(Math.abs(r[0]),Math.abs(r[1]),Math.abs(r[2]))<128&&
+      return Array.isArray(r)&&r.length===5&&r.every(Number.isFinite)&&Math.max(Math.abs(r[0]),Math.abs(r[1]),Math.abs(r[2]))<192&&
         r[3]>=0&&r[4]>=0&&r[4]<=7;
     }
     function apply(frame){
@@ -629,7 +629,7 @@
       list:loot.list,ammo:boxes.list,dispose(){loot.dispose();boxes.dispose()}};
   }
 
-  function create({scene, world, player, getPlayerBody, partner, partners, getPartnerBody, mode, level=1, effect, playZombieVoice, onChange, onFinish, ambushSeed, trial=false, variant=variantName(), openingDelay=0}) {
+  function create({scene, world, player, getPlayerBody, partner, partners, getPartnerBody, mode, level=1, effect, playZombieVoice, onChange, onFinish, ambushSeed, trial=false, variant=variantName(), openingDelay=0, sawCarry=null}) {
     level = clamp(Math.floor(level) || 1, 1, levels.length);
     const training=mode==='training',coop=mode==='coop';
     trial = !!trial && training;
@@ -714,14 +714,16 @@
     }
     const waveSize=training?5:Math.ceil(total/(level<3?2:level<6?3:4));
     let waveEnd=Math.min(total,waveSize);
-    const lift=world.lift;
+    const chapter=training?null:world.checkpoint;
+    const journey=!!chapter?.extension;
+    const lift=journey?null:world.lift;
     // After losing the stairs or the lift, preserve every scheduled wave
     // and boss, but never require a transfer to an unreachable storey.
     const noTransfer=()=>!!(world.upperInaccessible||world.ruins||lift?.destroyed);
     const riding=who=>!lift?.destroyed&&!!(coop?(lift?.riders?.[squad.indexOf(who)]??(who===partner?lift?.partnerRiding:lift?.hostRiding)):lift?.riding);
     // Parliament access is determined at load time. No mid-wave sector switch.
     const parliament=world.kind==='parliament',duel=!training&&level===13;
-    const quotas=training?[Infinity]:parliament?[total]:lift?[Math.ceil(total*33/100),Math.ceil(total*66/100),total]:[Math.ceil(total/2),total];
+    const quotas=training?[Infinity]:parliament||journey?[total]:lift?[Math.ceil(total*33/100),Math.ceil(total*66/100),total]:[Math.ceil(total/2),total];
     const sectors=['A','B','C'];
     let stage=0;
     if(training)world.openSectorGate?.(true);
@@ -734,7 +736,7 @@
     function inventory(owner,guest){
       const magazines=Object.fromEntries(available.map(id=>[id,magazine(id)]));
       magazines.launcher=magazine('launcher');
-      return {owner,guest,slot:guest,grace:0,reviveTime:0,sawActive:false,magazines,activeWeapon:owner.sword?'sword':'pistol',lastStandard:'pistol',lastInfinite:'pistol',
+      return {owner,guest,slot:guest,grace:0,reviveTime:0,sawActive:!!sawCarry?.[guest],magazines,activeWeapon:owner.sword?'sword':'pistol',lastStandard:'pistol',lastInfinite:'pistol',
         sword:!!owner.sword,skill:0,dual:false,cutFactor:1,duration:window.UTSword?.duration,slash:3,slashProgress:-1,slashYaw:0,struck:new Set(),sheathed:'pistol',
         lastFinite:available.find(finiteGun)||null,odPrev:'pistol',specialAmmo:0,shotWait:0,
         pickupSerial:0,lastPickup:null,pickupFood:null,pickupGain:0,personalKills:0,rescues:0,tauntKills:0};
@@ -925,7 +927,7 @@
       marker.add(ring,arrow);marker.visible=false;group.add(marker);
     }
     const finalLevel=!training&&(level<=9?level%3===0:duel);
-    const finishAtExit=finalLevel&&!!exitPoint;
+    const finishAtExit=(!!chapter||finalLevel)&&!!exitPoint;
     const groundFoot=(x,z,y)=>typeof world.footHeight==='function' ? world.footHeight(x,z,y) : world.support(x,z,y);
     const canSee=(a,b)=>world.clearLine(a,b);
     // The HUD, wave size and spawn cap only consider scheduled enemies.
@@ -1024,10 +1026,10 @@
       const recall=!!lift&&!flatMap&&!training&&floor<stage&&!bossHere;
       const aboard=riding(player),crossing=unlocked||recall||aboard;
       const target=!crossing||aboard?null:lift?world.liftTarget(player):world.sectorGate.targets[0];
-      const hint=aboard?'In salita · Piano '+(lift.to+1):
+      const hint=chapter&&cleared?chapter.objective:aboard?'In salita · Piano '+(lift.to+1):
        recall?(lift.floor===floor&&lift.phase==='open'?"Prendi l'Ascensore -> Piano "+(lift.top+1):
         lift.phase==='open'||lift.phase==='locked'?'Richiama l’ascensore':'Ascensore in arrivo'):crossing?objective():'';
-      const zoneName=flatMap?'Basamento':lift?'Piano '+(floor+1):world.kind==='ship'?(sector==='A'?'Stiva':sector==='B'?'Ponte scoperto':'Scala'):
+      const zoneName=journey?chapter.title:flatMap?'Basamento':lift?'Piano '+(floor+1):world.kind==='ship'?(sector==='A'?'Stiva':sector==='B'?'Ponte scoperto':'Scala'):
        world.kind==='house'?(sector==='A'?'Villa':'Giardino'):parliament?'Parlamento':sector==='B'?'Zona 2':'Zona 1';
       const waitingMate=coop&&(cleared&&atExit(player)&&!squad.every(atExit)||!flatMap&&!!lift?.waitingMate);
       const mag=magazines[activeWeapon],od=overdriving(gear),endless=od||!finiteGun(activeWeapon)||(activeWeapon==='m249'&&gear.sawActive);
@@ -1072,7 +1074,7 @@
       if(won && soloWallet)loot?.sweep();
       finished=true;notify();if(onFinish)onFinish(won,state());
     }
-    const atExit=who=>who.hp>0&&flat(who,exitPoint)<=1.65&&Math.abs(who.y-exitPoint.y)<=.75;
+    const atExit=who=>who.hp>0&&flat(who,exitPoint)<=(chapter&&coop?3.05:1.65)&&Math.abs(who.y-exitPoint.y)<=.75;
     function checkEnd() {
       if(training || finished || bulletCam.active || kills<total || stage<quotas.length-1)return;
       if(arrivalPending){
@@ -1705,6 +1707,9 @@
         const planar=Math.max(.01,Math.hypot(dx,dz)),dy=Math.abs(a.y-player.y);
         const group=squads.find(s=>s.site===site);
         let score=entryDraw()*12-Math.min(32,Math.abs(planar-11))*.22;
+        // Reinforcements follow the group through a district instead of
+        // making the player wait for enemies from the far end of the pier.
+        if(journey)score-=Math.max(0,planar-17)*2.1;
         if(newGroup){
           if(group)score-=90;
           if(vertical){
@@ -3032,7 +3037,7 @@
           gear.sawActive=guest?true:!!profile.consumeSaw?.();
           if(gear.sawActive){
             mag.rounds=weapon.capacity;
-            banner('SAW · NO RICARICA FINO A FINE LIVELLO',guest);
+            banner('SAW · NO RICARICA FINO A FINE MONDO',guest);
           }
         }
         if(!(id==='m249'&&gear.sawActive)&&--mag.rounds===0){if(!startReload(id,guest)&&finiteGun(id)&&mag.reserve<=0)outOfAmmo(id,gear)}

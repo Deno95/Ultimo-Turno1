@@ -342,7 +342,7 @@
       node.onclick = fn;
       return node;
     }
-    const test = group('Livello 13 · Durata');
+    const test = group('Duello finale · Durata');
     const options = element('div', '', 'profileActions');
     const variantBtns = ['A','B'].map(v => {
       const btn = button(v === 'A' ? 'A · 72 / 86' : 'B · 48 / 58', () => {
@@ -386,7 +386,11 @@
       try {
         pending = decode(raw).fields;
         const funds = pending[LEDGER].points.toLocaleString('it-IT');
-        status.textContent = 'Singolo '+pending[SOLO].unlocked+' · Co-op '+pending[PAIR].unlocked+' · '+funds+
+        const stage = key => {
+          const s=pending[key],point=host.UTChapters?.get(s.unlocked);
+          return s.completed?'completato':point?point.world+' / '+point.title:String(s.unlocked);
+        };
+        status.textContent = 'Singolo · '+stage(SOLO)+' · Co-op · '+stage(PAIR)+' · '+funds+
           ' Lek. Sostituire il profilo attuale e riavviare?';
         confirm.hidden = false;
         actions.hidden = true;
