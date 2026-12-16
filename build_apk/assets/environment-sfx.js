@@ -227,8 +227,8 @@
   const voices=Array.from({length:5},slot),fire=slot();
   // Keep the landing audible even while the floor above is coming apart.
   // Two transient voices and three impact tails share one bounded pool.
-  const falls=Array.from({length:5},()=>({...slot(),structural:true}));
-  const requests=Array.from({length:13},(_,i)=>({id:COLLAPSE+i,x:0,y:0,z:0,volume:0,score:0,until:0}));
+  const falls=Array.from({length:5},()=>({...slot(),structural:true,ready:0,started:0}));
+  const requests=Array.from({length:13},(_,i)=>({id:COLLAPSE+i,x:0,y:0,z:0,volume:0,score:0,until:0,last:0,expiry:0}));
   const all=[...voices,...falls,fire];
   let headroom=1;
   // Use the known normalized peak of each buffer. Leave headroom for
@@ -267,41 +267,72 @@
    if(k<0)return;
    const i=material==='water'&&k===8?12:k+(material==='metal'?1:material==='wood'?2:material==='glass'?3:0);
    const q=requests[i];
-   if(context.currentTime<q.until)return;
    const d2=ear?distance2(event):0;
    if(d2>65*65)return;
-   const volume=.24+.57*Math.sqrt(Math.min(1,energy));
+   const volume=.28+.70*Math.sqrt(Math.min(1,energy));
    const score=volume/Math.sqrt(1+d2/74);
-   if(score<=q.score)return;
+   // A previous thump of the same material may be on another block.
+   const t=context.currentTime;
+   if((t<q.until&&score<q.last*1.35)||(t<=q.expiry&&score<=q.score))return;
+   q.expiry=Infinity;
    q.x=x;q.y=y;q.z=z;q.volume=volume;q.score=score;hasFall=true;
   }
-  // Pick the most audible event in each phase. A very large structural
-  // failure can call collapse() thousands of times before the next update.
-  // Discard the rest rather than playing a backlog after a stall or pause.
+  // Keep the five-source budget even when a new near-field contact
+  // supersedes a distant sound. Fade the old voice and leave one request
+  // for the next update, never a backlog of chips after a stall or pause.
   function flushFalls(t){
+   hasFall=false;
    for(let phase=0;phase<3;phase++){
     const lo=phase*4,hi=phase===2?13:lo+4,end=phase===2?falls.length:phase+1;
-    let free=0;
-    for(let i=phase;i<end;i++)if(!falls[i].source)free++;
+    let free=0,fading=false;
+    for(let i=phase;i<end;i++)if(!falls[i].source){
+     if(t>=falls[i].ready)free++;
+     else fading=true;
+    }
     for(let i=phase;i<end;i++){
-     if(falls[i].source)continue;
+     if(falls[i].source||t<falls[i].ready)continue;
      // Keep the last impact slot open for a different surface, such
      // as the first splash after several steel plates hit the deck.
      let best=null;
      for(let j=lo;j<hi;j++){
       const q=requests[j];
-      if(q.score<=0||best&&q.score<=best.score)continue;
+      if(q.score<=0||t>q.expiry||best&&q.score<=best.score)continue;
       if(phase===2&&free===1&&falls.some(v=>v.source&&v.id===q.id))continue;
       best=q;
      }
      if(!best)break;
-     best.score=0;best.until=t+(phase===2?.53:.08);
+     best.last=best.score;best.score=0;best.until=t+(phase===2?.34:.105);
+     falls[i].started=t;
      start(falls[i],best.id,best,t,best.volume);
      free--;
     }
+    let nextCue=null;
+    for(let j=lo;j<hi;j++){
+     const q=requests[j];
+     if(q.score>0&&t<=q.expiry&&(!nextCue||q.score>nextCue.score))nextCue=q;
+    }
+    if(nextCue&&!fading){
+     let weakest=null,threshold=Infinity;
+     for(let i=phase;i<end;i++){
+      const v=falls[i],age=t-v.started;
+      if(!v.source||age===0)continue;
+      const heard=v.volume/Math.sqrt(1+distance2(v)/74);
+      // Short cracks mostly decay after their first 200 ms. A second
+      // nearby wall can then interrupt the tail, even at equal energy.
+      const limit=heard*(phase<2&&age>.20?.62:1.35);
+      if(limit<threshold){threshold=limit;weakest=v}
+     }
+     if(weakest&&nextCue.score>threshold){
+      release(weakest);weakest.ready=t+.028;fading=true;
+     }
+    }
+    for(let j=lo;j<hi;j++){
+     if(fading&&requests[j]===nextCue){
+      nextCue.expiry=Math.min(t+.12,nextCue.expiry);hasFall=true;
+     }
+     else requests[j].score=0;
+    }
    }
-   for(const q of requests)q.score=0;
-   hasFall=false;
   }
   function locate(v,time,instant=false){
    const d2=distance2(v),dx=v.x-ear.x,dz=v.z-ear.z;
@@ -342,8 +373,8 @@
   }
   function stop(){
    for(const v of voices)release(v);
-   for(const v of falls)release(v);
-   for(const q of requests)q.score=q.until=0;
+   for(const v of falls){release(v);v.ready=0}
+   for(const q of requests)q.score=q.until=q.last=q.expiry=0;
    hasFall=false;
    release(fire);
    balance(context.currentTime);

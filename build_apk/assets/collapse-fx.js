@@ -90,15 +90,16 @@
   const clay=new T.Color(0xa16042),mortar=new T.Color(0x958c7c),powder=new T.Color(0xc9bdab);
   const sample=(x,z,y)=>ground?.(x,z,y)??0;
   let seed=81253,dirty=false,seen=0,recheck=0,pressure=0;
-  // Capture real physical contacts. A floor with dozens of tiles contributes
-  // one strong event per material and phase per render frame.
+  // Keep the strongest contact per neighbourhood, not per entire map:
+  // a heavy beam across town mustn't mask the wall beside the player.
   const events=new Map();
   function cue(phase,b,material=b.type){
    if(!onCollapse||!b.mass)return;
-   const key=phase+material,impact=phase==='impact';
+   const impact=phase==='impact',y=impact?b.floor:b.y;
+   const key=phase+material+Math.floor(b.x/8)+','+Math.floor(y/8)+','+Math.floor(b.z/8);
    const energy=clamp(b.mass*(impact?.54+.084*Math.abs(b.vy):phase==='detach'?.8:1),.05,1);
    if(events.get(key)?.energy>=energy)return;
-   events.set(key,{phase,material,x:b.x,y:impact?b.floor:b.y,z:b.z,energy});
+   events.set(key,{phase,material,x:b.x,y,z:b.z,energy});
   }
   function batch(name,geometry,material,cap){
    const mesh=new T.InstancedMesh(geometry,material,cap);
@@ -261,7 +262,7 @@
    spare.push(items[i]);items[i]=items[items.length-1];items.pop();
   }
   function cloud(p,x,y,z,size){
-   if(dust.length>=DUST)return;
+   if(dust.length>=(host.UTQuality?.minimal?32:DUST))return;
    const b=take(p);
    b.x=x;b.y=y;b.z=z;b.w=size;b.vx=rand(b)-.5;b.vz=rand(b)-.5;
    b.vy=.32+.5*rand(b);b.angle=rand(b)*TAU;b.life=.7+rand(b)*.8;
@@ -387,13 +388,13 @@
    p.angle=0;p.speed=slab?.12:.56+rand(p)*.4;
    p.release=slab?.19+rand(p)*.09:.33+rand(p)*.22;
    p.free=false;
+   cue('detach',p);
    if(bodies.length===PANELS){
     const i=slab?bodies.findIndex(b=>b.kind!=='slab'):-1;
-    if(i<0){scatter(p,2,false);spare.push(p);return}
+    if(i<0){scatter(p,2,false);cue('impact',p,p.floor<0?'water':p.type);spare.push(p);return}
     scatter(bodies[i],2,false);remove(bodies,i);
    }
    capture(p,spec);
-   cue('detach',p);
    bodies.push(p);
   }
   function tickBody(p,dt){
@@ -463,7 +464,7 @@
     }
    }
    for(const g of skins.values())g.count=0;
-   skinCount=0;skinBudget=low()?1550:4200;
+   skinCount=0;skinBudget=host.UTQuality?.minimal?820:low()?1550:4200;
    draw(panels,bodies);draw(fragments,pieces);
    for(const g of skins.values())if(g.mesh.count||g.count)resize(g.mesh,g.count);
    if(dirty){resize(rubble,settled.length);dirty=false}

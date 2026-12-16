@@ -1,0 +1,17 @@
+Ultimo Turno · Tirana
+
+La banca dati in tirana-map.js è un estratto modificato di OpenStreetMap.
+© OpenStreetMap contributors. Dati disponibili con licenza ODbL 1.0.
+https://www.openstreetmap.org/copyright
+https://opendatacommons.org/licenses/odbl/1-0/
+
+Estratto Albania da Geofabrik
+https://download.geofabrik.de/europe/albania.html
+
+Il file è incluso in chiaro nella cartella assets dell’APK. È disponibile anche in
+https://github.com/Deno95/Ultimo-Turno1/blob/pro-2.1-tirana-2.5/build_apk/assets/tirana-map.js
+
+La mappa usa metri locali con asse X verso est e asse Z verso sud.
+Le geometrie sono semplificate. Le larghezze e le altezze mancanti sono stimate.
+L'area di gioco circolare comprende una fascia di sfondo oltre il limite.
+Le facciate, gli arredi, i dettagli in 3D e i colori ricostruiti sono interpretazioni per il gioco.

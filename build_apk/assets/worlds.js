@@ -72,6 +72,20 @@ function create(kind,scene,options={}){
   if(!corridor)return;
   addingDistricts=true;
   districts=host.UTDistricts.build({kind,H,route:corridor,paint,STONE,ground,slabs,box,shape,solidBox,addSolid,zone,sign,registerProp,cyl,wall,glassPane,plant,
+   parkedCar(x,z,color,dir,hp){
+    if(!host.UTTiranaDecor?.parkedCar)return false;
+    const large=kind==='parliament',length=large?4.7:4.22,w=large?1.93:1.82;
+    registerProp(0,hp,'metal',null,p=>{
+     p.tint=color;
+     const m=host.UTTiranaDecor.parkedCar(T,color,large);
+     m.position.set(x,.004,z);m.rotation.y=dir<0?Math.PI:0;
+     m.scale.set(w/1.82,1,length/4.42);m.updateMatrix();
+     layers[0].add(m);resources.push(m.material,m.geometry);p.meshRoot=m;
+     addSolid(x,.19,z,w,.764,length);
+     addSolid(x,.95,z,w*.88,large?.59:.51,2.38);
+    });
+    return true;
+   },
    lamp(x,y,z,room){
     // Bind to the actual fixture, including its individually destructible prop.
     lightSites.push({x,y,z,room,k:0,builtIn:true,holder:activePropRecord});
@@ -228,15 +242,20 @@ function create(kind,scene,options={}){
  // Keep both material identities stable so changing quality never reloads a texture
  // or modifies a GLTF template shared by the next level.
  let lowQuality=false,profileName='high',nightSky=null,serverVapor=null;
- let seaMesh=null,seaHigh=null,seaMedium=null,seaLow=null;
- const simpleByFull=new WeakMap(),fullBySimple=new WeakMap();
+ let seaMesh=null,seaHigh=null,seaMedium=null,seaLow=null,seaTiny=null;
+ let fastSky=null,fastSea=null,skyFull=null,waterFull=null,smallUnits=null;
+ const roundBatches=[];
+ const simpleByFull=new WeakMap(),tinyByFull=new WeakMap(),fullBySimple=new WeakMap();
  function qualityMaterial(full){
-  if(!lowQuality)return fullBySimple.get(full)||full;
+  full=fullBySimple.get(full)||full;
+  if(!lowQuality)return full;
   if(!full.isMeshStandardMaterial||full.isMeshPhysicalMaterial)return full;
-  let simple=simpleByFull.get(full);
+  const tiny=profileName==='minimal'&&full.aoMap;
+  const cache=tiny?tinyByFull:simpleByFull;
+  let simple=cache.get(full);
   if(!simple){
    simple=new T.MeshLambertMaterial({
-    color:full.color,map:full.map,aoMap:full.aoMap,aoMapIntensity:full.aoMapIntensity,
+    color:full.color,map:full.map,aoMap:tiny?null:full.aoMap,aoMapIntensity:full.aoMapIntensity,
     emissive:full.emissive,emissiveIntensity:full.emissiveIntensity,emissiveMap:full.emissiveMap,
     alphaMap:full.alphaMap,lightMap:full.lightMap,lightMapIntensity:full.lightMapIntensity,
     flatShading:full.flatShading,fog:full.fog
@@ -247,7 +266,7 @@ function create(kind,scene,options={}){
    const key=full.customProgramCacheKey();
    if(key==='wet-pbr-v2')simple.color.multiplyScalar(.78);
    if(key==='wet-wall-v2')simple.color.multiplyScalar(.92);
-   simpleByFull.set(full,simple);fullBySimple.set(simple,full);resources.push(simple);
+   cache.set(full,simple);fullBySimple.set(simple,full);resources.push(simple);
   }
   return simple;
  }
@@ -262,9 +281,45 @@ function create(kind,scene,options={}){
   root.traverse(applyQuality);
   if(serverVapor)serverVapor.visible=!lowQuality&&serverVapor.geometry.drawRange.count!==0;
   // Drawing the opaque sky last lets the depth test reject covered pixels.
-  if(nightSky)nightSky.renderOrder=lowQuality?10:-2;
+  const minimal=profile==='minimal';
+  // Keep the original instancing, IDs and physics. Only switch the unit
+  // meshes feeding these batches to cheaper curved versions on this preset.
+  if(minimal&&!smallUnits){
+   smallUnits={cyl:new T.CylinderGeometry(.5,.5,1,7),leaf:new T.IcosahedronGeometry(.5,0),
+    cone:new T.ConeGeometry(.5,1,7),ring:new T.TorusGeometry(.43,.065,4,10)};
+   for(const g of Object.values(smallUnits))if(g.attributes.uv)g.setAttribute('uv1',g.attributes.uv);
+   resources.push(...Object.values(smallUnits));
+  }
+  for(const entry of roundBatches)entry.m.geometry=(minimal?smallUnits:unit)[entry.geo];
+  if(nightSky){
+   nightSky.renderOrder=lowQuality?10:-2;
+   skyFull??=nightSky.material;
+   if(minimal&&!fastSky){
+    fastSky=new T.ShaderMaterial({side:T.BackSide,depthWrite:false,
+     vertexShader:skyFull.vertexShader,
+     fragmentShader:`varying vec3 dir; void main(){
+       vec3 d=normalize(dir);
+       vec3 sky=mix(vec3(.156,.20,.25),vec3(.024,.043,.082),clamp(d.y*1.6,0.,1.));
+       sky+=vec3(.61,.71,.86)*smoothstep(.9988,.9992,dot(d,normalize(vec3(.41,.46,.87))));
+       gl_FragColor=vec4(sky,1.);
+     }`});
+    resources.push(fastSky);
+   }
+   nightSky.material=minimal?fastSky:skyFull;
+  }
   if(seaMesh){
-   if(lowQuality&&!seaLow){
+   waterFull??=seaMesh.material;
+   if(minimal&&!fastSea){
+    seaTiny=new T.PlaneGeometry(174,corridor?330:174,20,corridor?34:20).rotateX(-Math.PI/2);
+    fastSea=new T.ShaderMaterial({uniforms:{time:clock},vertexShader:waterFull.vertexShader,
+     fragmentShader:`varying vec3 p;void main(){
+       vec3 blue=vec3(.018,.066,.105)+vec3(.095,.135,.18)*clamp(3.*(p.y+1.57),0.,1.);
+       gl_FragColor=vec4(mix(blue,vec3(.143,.19,.25),smoothstep(9.,66.,distance(cameraPosition,p))),1.);
+     }`});
+    resources.push(seaTiny,fastSea);
+   }
+   seaMesh.material=minimal?fastSea:waterFull;
+   if(lowQuality&&!minimal&&!seaLow){
     seaLow=new T.PlaneGeometry(174,corridor?330:174,40,40).rotateX(-Math.PI/2);
     resources.push(seaLow);
    }
@@ -272,7 +327,7 @@ function create(kind,scene,options={}){
     seaMedium=new T.PlaneGeometry(174,corridor?330:174,68,68).rotateX(-Math.PI/2);
     resources.push(seaMedium);
    }
-   seaMesh.geometry=lowQuality?seaLow:profile==='medium'?seaMedium:seaHigh;
+   seaMesh.geometry=minimal?seaTiny:lowQuality?seaLow:profile==='medium'?seaMedium:seaHigh;
   }
  }
  const refU=host.__arcReflectionUniforms||(host.__arcReflectionUniforms={
@@ -432,7 +487,8 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  resources.push(...Object.values(unit));
  for(let k=0;k<=count;k++){let g=new T.Group();root.add(g);layers.push(g);batches.push(new Map())}
  function loadPBRTex(file,srgb,rx=1,ry=1){
-  const t=new T.TextureLoader().load('world-media/'+file);
+  const t=host.UTGraphics?.compactMap?.(T,'world-media/'+file,srgb,resources)||
+   new T.TextureLoader().load('world-media/'+file);
   t.colorSpace=srgb?T.SRGBColorSpace:T.NoColorSpace;
   t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(rx,ry);t.anisotropy=2;
   resources.push(t);return t;
@@ -651,6 +707,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    for(let i=0;i<list.length;i++){m.setMatrixAt(i,list[i][0]);m.setColorAt(i,new T.Color(list[i][1]))}
    m.computeBoundingSphere();m.receiveShadow=true;m.castShadow=type!=='glow'&&type!=='beacon'&&type!=='glass'&&type!=='lampPool';
    layers[k].add(m);instanced[k].set(key,m);
+   if(geo==='cyl'||geo==='leaf'||geo==='cone'||geo==='ring')roundBatches.push({m,geo});
    if(corridor&&k<count){
     let lo=Infinity,hi=-Infinity;
     for(const [matrix] of list){
@@ -1383,9 +1440,9 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   };
   gardenQuality=profile=>{
    if(cleared)return;
-   const low=profile==='low',high=profile==='high';
+   const low=profile==='low'||profile==='minimal',high=profile==='high';
    canopy.setDrawRange(0,low?sparse:high?canopy.index.count:medium);
-   turf.setDrawRange(0,6*Math.floor(turf.index.count/6*(low?.22:high?1:.56)));
+   turf.setDrawRange(0,profile==='minimal'?0:6*Math.floor(turf.index.count/6*(low?.22:high?1:.56)));
   };
   gardenQuality('high');
   // Drop assembly-time vertex lists before returning the quality callback.
@@ -2208,7 +2265,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
     nightSky.position.z=primary.z;
     // Keep near scenery continuous through the checkpoint. Cull the far
     // side past the atmospheric horizon, never its physics or save state.
-    const reach=lowQuality?60:profileName==='medium'?78:93;
+    const reach=profileName==='minimal'?(parliament?54:38):lowQuality?60:profileName==='medium'?78:93;
     for(const s of spans)s.m.visible=primary.z>=s.lo-reach&&primary.z<=s.hi+reach;
    }
    currentFloor.value=nearestStorey(primary.y);
@@ -2218,7 +2275,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
     (lift?.riding&&Math.abs(k*H-primary.y)<H+.22)||
     (k===cf-1&&brokenCoreByStorey[cf]>0)||
     (k===cf+1&&brokenCoreByStorey[k]>0);
-   for(const p of nearbyModels)p.m.visible=layers[p.k].visible&&(p.x-primary.x)**2+(p.z-primary.z)**2<34*34;
+   for(const p of nearbyModels)p.m.visible=layers[p.k].visible&&(p.x-primary.x)**2+(p.z-primary.z)**2<(profileName==='minimal'?24*24:34*34);
   }
   if(replicating)return;
   for(const d of doors){
@@ -3328,9 +3385,18 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
   }
   return true;
  }
- function finishPanel(P,dead,out,burnt=false){
+ function finishPanel(P,dead,out,burnt=false,audibleBreach=true){
   if(!dead.length)return;
   collapse(P,dead,false,.88);if(!replicating)demolition?.checkPanel(P);recordDamage(P);rebuildPanel(P);forgetMarks(P);panelChips(P,dead,burnt?26:dead.length>30?24:9,burnt);
+  // Cells removed by the local fracture solver no longer enter the
+  // rigid-body pool. Give a substantial breach its own spatial crack.
+  const lostArea=dead.length*P.cw*P.ch;
+  if(options.onCollapse&&lostArea>=.22&&audibleBreach){
+   const at=panelCell(P,dead[dead.length>>1]);
+   options.onCollapse({phase:'fracture',x:at.x,y:at.y,z:at.z,
+    material:P.finish==='metal'?'metal':P.finish==='wood'?'wood':'masonry',
+    energy:Math.min(1,.15+lostArea*.25)});
+  }
   report(out,dead,panelCell,P,P.color,false,P.y0);
   // Structural cascade: destroy wall-mounted props whose backing panel cell broke
   for(const prop of destructibleProps){
@@ -3591,7 +3657,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
  const liftStates=['locked','opening','open','sealing','closing','moving'];
  const bits='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
  const integer=(n,min,max)=>Number.isInteger(n)&&n>=min&&n<=max;
- let contact=0;
+ let contact=0,sceneReceived=false;
  function recordFire(p,amount,radius){
   if(fire.length>=32)fire.shift();
   fire.push([++contact,p.x,p.y,amount,radius]);
@@ -3661,6 +3727,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    chamber.presidencyFlag.mark({x,y,z:12.17},amount,radius);contact=id;
   }
   let out=null;
+  const playFreshDamage=sceneReceived;sceneReceived=true;
   for(const a of holes){
    const [id,start,mask]=a,old=damage.get(id);
    if(old&&old[1]===start&&old[2]===mask)continue;
@@ -3675,7 +3742,7 @@ material.roughness=mix(material.roughness,0.14,wetWallMask);`],
    }
    if(!dead.length)continue;
    if(!out)out=blank();
-   if(g.door)finishLeaf(g,dead,out);else finishPanel(g,dead,out);
+   if(g.door)finishLeaf(g,dead,out);else finishPanel(g,dead,out,false,playFreshDamage);
   }
   for(const id of broken)if(!floorCells[id].isBroken){
    if(!out)out=blank();

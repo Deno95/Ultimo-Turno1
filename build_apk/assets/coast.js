@@ -3,7 +3,7 @@
  * seam at the checkpoint. All solid props and fixtures use the world batches. */
 (function(host){
  'use strict';
- function build({kind,H,lamp:illuminate,ground,box,block,cyl,post,shape,sign,zone,spawn,wall,glass,plant,prop,roof}){
+ function build({kind,H,lamp:illuminate,ground,box,block,cyl,post,shape,sign,zone,spawn,wall,glass,plant,prop,roof,parkedCar}){
   const PI=Math.PI,half=PI/2,sides=[-1,1],ship=kind==='ship';
   const steel='#2a404b',ink='#192735',rail='#778a89',ivory='#efe3bf',gold='#e2a339',
     rust='#bc5530',sea='#197676',amber='#ffca6c',ice='#9ae8fa',red='#ff5938';
@@ -172,6 +172,7 @@
    sign(name,x-side*.3,3.25,t,-side*half,3.03);
   }
   function car(x,t,color,s){
+   if(parkedCar?.(x,t,color,s,134))return;
    prop('metal',134,()=>{
     block(color,x,.18,t,1.81,.74,4.19,'metal');
     metal('#283841',x,1.17,t-.24*s,1.67,.6,2.18);

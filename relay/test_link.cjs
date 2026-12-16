@@ -70,7 +70,7 @@ function pair(online=false,leader='salo',partner='aaron'){
   vm.runInNewContext(chapters,ctx);vm.runInNewContext(script,ctx);
   const api=ctx.window.UTCoop;
   const link=api.create({
-   loadout(){return {saw:!!endpoint.saw}},
+   loadout(){return {saw:!!endpoint.saw,launcher:!!endpoint.launcher}},
    status:(key,data)=>log.push([key,copy(data)]),
    load(p){
     log.push(['load',copy(p)]);
@@ -229,11 +229,20 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
   for(const p of [a,b])assert(p.entries('load').at(-1)[1].roster.every(r=>!r.saw));
   shut();
  }
- for(const legacy of ['UT/2.3/8','UT/2.2/7','UT/2.0/5']){
+ {
+  const {a,b,live,shut}=pair();b.launcher=true;
+  await live(1);
+  for(const p of [a,b]){
+   const [host,guest]=p.entries('load')[0][1].roster;
+   assert(!host.launcher&&guest.launcher===true);
+  }
+  shut();
+ }
+ for(const legacy of ['UT/2.4/9','UT/2.3/8','UT/2.2/7','UT/2.0/5']){
   const {a,b,connect,queue,flush,shut}=pair();
   connect();
   const p=JSON.parse(queue[0][1]);
-  assert.equal(p[2][0],'UT/2.4/9');
+  assert.equal(p[2][0],'UT/2.5/10');
   p[2][0]=legacy;queue[0][1]=JSON.stringify(p);
   flush();assert(!b.link.active&&!b.entries('load').length);
   assert.match(b.entries('closed')[0][1],/incompatibili/);

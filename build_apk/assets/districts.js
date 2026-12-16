@@ -8,6 +8,7 @@
   const range=(t1,t2)=>[Math.min(Z(t1),Z(t2)),Math.max(Z(t1),Z(t2))];
   const api={
    kind,H,
+   parkedCar:(x,t,color,dir,hp)=>a.parkedCar?.(x,Z(t),color,Z(t+dir)-Z(t),hp),
    lamp:(x,y,t,label)=>a.lamp(x,y,Z(t),label),
    ground(x1,x2,t1,t2,c,type='plaster'){
     const [z1,z2]=range(t1,t2);

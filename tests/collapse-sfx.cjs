@@ -96,6 +96,53 @@ assert.equal(UTEnvironmentSFX.create({}),null);
  assert.notEqual(active[1].playbackRate.value,src.playbackRate.value);
 }
 {
+ // Two simultaneous wall drops 93 m apart used to leave the player
+ // silent, because the first wall won a single map-wide energy tie.
+ const {active,bus,tick}=fixture();
+ const fx=UTCollapseFX.create({root:new T.Group(),T,ground:()=>0,kind:'house',onCollapse:bus.collapse});
+ const wall={kind:'wall',y:1.5,z:0,w:4,h:3,d:.35,dx:1,dz:0,material:'masonry'};
+ fx.drop({...wall,x:96});fx.drop({...wall,x:3});
+ fx.update(1/60);tick();
+ assert.equal(active.length,1);assert(active[0].output.output.gain.value>.7);
+ fx.dispose();
+}
+{
+ // Near wall while the same material is still playing in the distance.
+ // The near crack and landing should replace / overlap the remote tails.
+ const {active,bus,tick}=fixture();
+ for(const x of [51,3]){
+  for (const phase of ['detach','fracture','impact'])bus.collapse(cue(phase,'masonry',x));
+  tick(.06);tick(.06);
+  assert(active.filter(s=>!s.closed).length<=5);
+ }
+ const near=active.filter(s=>!s.closed&&s.output.output.gain.value>.75);
+ assert.deepEqual(near.map(s=>s.buffer.duration).sort((a,b)=>a-b),[.4,.57,1.53]);
+ // Never schedule a deferred replacement after pause.
+ tick(.28);bus.collapse(cue('fracture'));tick(.01);bus.stop();
+ const n=active.length;tick(.05);assert.equal(active.length,n);
+}
+{
+ // Partial loss of a wall without detaching an entire rigid panel.
+ // A guest hears the fresh breach once, not the history on reconnect.
+ global.THREE=T;
+ for(const name of ['parliament','demolition','worlds'])require('../build_apk/assets/'+name+'.js');
+ const hostEvents=[],guestEvents=[],history=[];
+ const make=arr=>ArcWorld.create('house',new T.Scene(),{onCollapse:e=>arr.push(e)});
+ const host=make(hostEvents),guest=make(guestEvents),later=make(history);
+ host.bindCoopPartner({});guest.bindReplica(true);later.bindReplica(true);
+ guest.applyScene(host.sceneFrame());
+ const origin={...host.spawn};origin.y+=1.3;
+ const hit=host.probe(origin,{x:1,y:0,z:0},26);
+ assert.equal(hit?.kind,'panel');
+ assert(host.blast(hit.point,.58).count>30);
+ assert(hostEvents.some(e=>e.phase==='fracture'&&e.energy>0));
+ const frame=host.sceneFrame();
+ guest.applyScene(frame);guest.applyScene(frame);later.applyScene(frame);
+ assert.equal(guestEvents.length,hostEvents.length);
+ assert.equal(history.length,0);
+ host.dispose();guest.dispose();later.dispose();
+}
+{
  // Successive metal contacts must leave a voice free for the splash.
  const {bus,tick,active}=fixture();
  for(let i=0;i<3;i++){if(i)tick(.55);bus.collapse(cue('impact','metal'));tick()}

@@ -1,0 +1,8 @@
+/* Position and size live in the player's touch layout. */
+#hud #bikeBtn {color:#b4ffed;border-color:#76dfcc;background:rgba(10,45,46,.89);font-weight:750}
+#hud #bikeBtn svg {width:27px;height:20px;flex-shrink:0}
+#hud #bikeBtn:active {background:#216454}
+#hud.bikeBusy #bikeBtn {opacity:.76;pointer-events:none}
+#hud.bikeRiding #rollBtn,#hud.bikeBusy #rollBtn {visibility:hidden;pointer-events:none}
+#hud.bikeBusy #fire {opacity:.5}
+#hud #bikeBtn[hidden] {display:none!important}

@@ -4,13 +4,14 @@
   'use strict';
   const SOLO = 'ultimo-turno.progress.1';
   const PAIR = 'ultimo-turno.coop.progress.1';
+  const TIRANA = 'turno.tirana';
   const HERO = 'turno.hero';
   const HEROES = 'turno.heroes';
   const LEDGER = 'turno.ledger';
   const VARIANT = 'turno.finale';
   const SETTINGS = ['turno.settings', 'turno.access.1', 'turno.touchLayout'];
   const FLAGS = ['turno.waveHaptics', 'turno.guide'];
-  const KEYS = [SOLO, PAIR, HERO, HEROES, LEDGER, VARIANT, ...SETTINGS, ...FLAGS];
+  const KEYS = [SOLO, PAIR, TIRANA, HERO, HEROES, LEDGER, VARIANT, ...SETTINGS, ...FLAGS];
   const SLOTS = ['turno.profile.2.a', 'turno.profile.2.b'];
   const BEFORE_IMPORT = 'turno.beforeImport.2';
   const LAST = 13;
@@ -89,6 +90,12 @@
       [PAIR]:progress(raw[PAIR], false),
       [VARIANT]:raw[VARIANT] === 'B' ? 'B' : 'A'
     };
+    if (raw[TIRANA] !== undefined) {
+      const t=raw[TIRANA];
+      if (!object(t) || !nonnegative(t.best) || !nonnegative(t.kills) || t.kills>480 ||
+          !nonnegative(t.wave) || t.wave>6) throw Error('Record Tirana non valido.');
+      fields[TIRANA]={best:t.best,kills:t.kills,wave:t.wave};
+    }
     const ledger = raw[LEDGER];
     if (!object(ledger) || !nonnegative(ledger.points) || !Array.isArray(ledger.owned) ||
         !Array.isArray(ledger.upgrades) || !nonnegative(ledger.adrenaline) || ledger.adrenaline > 2 ||
@@ -322,6 +329,14 @@
     return write(key, save) ? read(key) : null;
   }
 
+  // Open-world results have their own record. No campaign stage is cleared.
+  function tiranaResult(score,kills,wave) {
+    const before=read(TIRANA,{best:0,kills:0,wave:0});
+    if(!nonnegative(score)||!nonnegative(kills)||kills>480||!nonnegative(wave)||wave<1||wave>6)
+      return {...before,saved:false};
+    const next={best:Math.max(score,before.best),kills:Math.max(kills,before.kills),wave:Math.max(wave,before.wave)};
+    return write(TIRANA,next)?{...next,saved:true}:{...before,saved:false};
+  }
   function controls(parent) {
     const element = (tag, text, cls) => {
       const out = document.createElement(tag);
@@ -431,6 +446,6 @@
     if (warning) status.textContent = warning;
   }
 
-  host.UTProfile = Object.freeze({read,write,complete,controls,gearKeys,gearLimit,
+  host.UTProfile = Object.freeze({read,write,complete,tiranaResult,controls,gearKeys,gearLimit,
     onLedger, prices, boostLimit, boostKeys, skTier, boosts, buyRank, buySaw, sawOwned, sawArmed, armSaw, consumeSaw});
 })(window);

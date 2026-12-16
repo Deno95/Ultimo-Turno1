@@ -69,7 +69,8 @@
  function texture(key,srgb=true){
   const file=/\.[a-z0-9]+$/i.test(key)?key:key+'.webp';
   return memo(textures,file+':'+(srgb?'s':'l'),()=>{
-   const t=new T.TextureLoader().load('actor-media/'+file);
+   const t=window.UTGraphics?.compactMap?.(T,'actor-media/'+file,srgb)||
+    new T.TextureLoader().load('actor-media/'+file);
    t.colorSpace=srgb?T.SRGBColorSpace:T.NoColorSpace;
    t.wrapS=t.wrapT=/\.png$/i.test(file)?T.ClampToEdgeWrapping:T.RepeatWrapping;t.anisotropy=2;return t
   })
@@ -899,7 +900,7 @@
    vertexShader:'attribute float strength;varying float a;varying vec2 t;void main(){a=strength;t=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
    fragmentShader:'varying float a;varying vec2 t;void main(){float w=1.-smoothstep(.0,1.,dot(t,t));gl_FragColor=vec4(.085,.075,.062,w*w*a);}' }));
   const m=new T.Mesh(g,material);m.frustumCulled=false;m.renderOrder=1;parent.add(m);
-  return {patch(i,x,y,z,rx,rz,a){
+  return {mesh:m,patch(i,x,y,z,rx,rz,a){
    for(let c=0;c<4;c++){positions.setXYZ(i*4+c,x+(c===0||c===3?-rx:rx),y,z+(c<2?-rz:rz));alpha.setX(i*4+c,a)}
    positions.needsUpdate=alpha.needsUpdate=true
   },dispose(){g.dispose()}}
@@ -1870,7 +1871,16 @@
    for(const name of ['spine','neck','head','handL','handR','footL','footR'])bones[name].quaternion.identity();
    lastX=NaN;
   }
-  const dispose=()=>{regalia?.dispose();reloadRig?.dispose();root.removeFromParent();skeleton.dispose();shadow.dispose()};
+  let crowdEntry=null;
+  if(zombie&&!options.story&&!options.preview){
+   const tiny=bones.head.children.filter(o=>o.isMesh&&o.geometry.type==='SphereGeometry');
+   tiny.push(shadow.mesh);
+   const parts=model.children.filter(o=>o.isSkinnedMesh);
+   if(hair?.isMesh)parts.push(hair);
+   crowdEntry={root,tiny,parts,boss};
+   crowd.add(crowdEntry);
+  }
+  const dispose=()=>{if(crowdEntry)crowd.delete(crowdEntry);regalia?.dispose();reloadRig?.dispose();root.removeFromParent();skeleton.dispose();shadow.dispose()};
   function voicePosition(out){
    bones.head.updateWorldMatrix(true,false);
    return out.setFromMatrixPosition(bones.head.matrixWorld)
@@ -1925,5 +1935,81 @@
   }
   return actor;
  }
- window.ArcActors={create};
+ // A render-only level of detail shared by the authoritative simulation and
+ // co-op replicas. Every contact, cut, voice and animation keeps the original
+ // pose and topology. The draw reuses the skin weights and vertex attributes.
+ const crowd=new Set(),hidden=[],swapped=[],farMeshes=new WeakMap();
+ const cameraSphere=new T.Sphere(),cameraMatrix=new T.Matrix4(),bounds=new T.Frustum();
+ function farMesh(source){
+  if(!source.index||source.index.count<1500)return source;
+  const cached=farMeshes.get(source);
+  if(cached){
+   // The damage overlay can add weights after the first distant draw.
+   cached.attributes=source.attributes;
+   return cached;
+  }
+  const geo=new T.BufferGeometry(),p=source.attributes.position;
+  geo.attributes=source.attributes;
+  const out=[],src=source.index.array,cell=new Map();
+  // One bin is about one screen pixel at the switching distance. Keep
+  // separate bins per material to preserve the face and costume boundaries.
+  const scale=source.attributes.skinIndex?29:61;
+  const remap=new Int32Array(p.count);
+  function vertex(i){
+   if(remap[i]!==-1)return remap[i];
+   const k=Math.round(p.getX(i)*scale)+Math.round(p.getY(i)*scale)*256+Math.round(p.getZ(i)*scale)*65536;
+   const a=cell.get(k)??i;if(a===i)cell.set(k,i);
+   return remap[i]=a;
+  }
+  const lists=source.groups.length?source.groups:[{start:0,count:src.length,materialIndex:0}];
+  for(const g of lists){
+   const start=out.length;
+   remap.fill(-1);cell.clear();
+   for(let j=g.start;j<g.start+g.count;j+=3){
+    const a=vertex(src[j]),b=vertex(src[j+1]),c=vertex(src[j+2]);
+    if(a!==b&&b!==c&&c!==a)out.push(a,b,c);
+   }
+   if(source.groups.length)geo.addGroup(start,out.length-start,g.materialIndex);
+  }
+  if(!source.boundingSphere)source.computeBoundingSphere();
+  geo.boundingSphere=source.boundingSphere;
+  geo.setIndex(out);farMeshes.set(source,geo);return geo;
+ }
+ function hideForDraw(m){
+  if(m.visible){hidden.push(m);m.visible=false}
+ }
+ function renderMinimal(renderer,scene,camera){
+  camera.updateMatrixWorld();
+  bounds.setFromProjectionMatrix(cameraMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  const fog=scene.fog?.density,depthLimit=fog>0?2.45/fog:(scene.fog?.far||Infinity);
+  const eye=camera.matrixWorldInverse.elements;
+  try{
+   for(const a of crowd){
+    if(!a.root.visible||!a.root.parent)continue;
+    const r=a.root.scale.x,c=cameraSphere.center;
+    c.copy(a.root.position);c.y+=.8*r;
+    a.root.parent.localToWorld(c);
+    // Conservative bounds include ragdolls, outstretched limbs and regalia.
+    cameraSphere.radius=3.1*r;
+    const depth=-(eye[2]*c.x+eye[6]*c.y+eye[10]*c.z+eye[14]);
+    if(!bounds.intersectsSphere(cameraSphere)||depth>depthLimit+cameraSphere.radius){
+     hideForDraw(a.root);continue;
+    }
+    if(depth>8*r)for(const m of a.tiny)hideForDraw(m);
+    if(depth>12*r&&!a.boss){
+     for(const m of a.parts){
+      if(!m.visible)continue;
+      const full=m.geometry,lite=farMesh(full);
+      if(lite===full)continue;
+      swapped.push(m,full);m.geometry=lite;
+     }
+    }
+   }
+   renderer.render(scene,camera);
+  }finally{
+   while(swapped.length){const full=swapped.pop();swapped.pop().geometry=full}
+   while(hidden.length)hidden.pop().visible=true;
+  }
+ }
+ window.ArcActors={create,renderMinimal};
 })();

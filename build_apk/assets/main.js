@@ -66,10 +66,10 @@
 
   // One preference for rendering only. Game rules, clocks and input use CSS coordinates.
   const graphics=window.UTGraphics;
-  const quality=window.UTQuality={profile:'high',low:false,medium:false,high:true,mode:'auto'};
+  const quality=window.UTQuality={profile:'high',minimal:false,low:false,medium:false,high:true,mode:'auto'};
   let renderer;
   try {
-    renderer = new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
+    renderer = new T.WebGLRenderer({canvas,antialias:graphics.antialias(profile.read('turno.settings',{})?.quality,window.navigator),alpha:false,powerPreference:'high-performance'});
   } catch (error) {
     const message = document.createElement('div');
     message.setAttribute('role','alert');
@@ -125,8 +125,13 @@
   const mirrorClipArray=[mirrorClipPlane];
   const mirrorPos=new T.Vector3(),mirrorTarget=new T.Vector3(),mirrorForward=new T.Vector3(),mirrorUp=new T.Vector3();
   const reflectionBiasMatrix=new T.Matrix4().set(.5,0,0,.5, 0,.5,0,.5, 0,0,.5,.5, 0,0,0,1);
+  let studioEnvRT=null,environmentReady=false;
   function prepareEnvironment(){
-    if(typeof T.PMREMGenerator!=='function')return;
+    environmentReady=true;
+    if(quality.minimal){
+      scene.environment=null;studioEnvRT?.dispose();studioEnvRT=null;return;
+    }
+    if(studioEnvRT||typeof T.PMREMGenerator!=='function')return;
     const envScene=new T.Scene();
     envScene.background=new T.Color(0x04060a);
     const envDispose=[];
@@ -143,7 +148,7 @@
     addEnvBox(new T.Color(.15,.18,.22),-6.5,.9,0,.3,3.2,14);
     addEnvBox(new T.Color(.15,.18,.22),6.5,.9,0,.3,3.2,14);
     const pmrem=new T.PMREMGenerator(renderer);
-    const studioEnvRT=pmrem.fromScene(envScene,.015);
+    studioEnvRT=pmrem.fromScene(envScene,.015);
     pmrem.dispose();
     for(const d of envDispose)d.dispose();
     envScene.clear();
@@ -168,6 +173,7 @@
   const climates = {
     house:['#a4bac4','#f2dbc0',0xd1c4ae], ship:['#739db5','#ead1ad',0xc2d0cb],
     office:['#8da8b0','#ddd9c6',0xc3d0c8], parliament:['#495471','#dca873',0x695b62],
+    tirana:['#7186a1','#f5c5a5',0xe8c5ac],
     empty:['#8caaab','#d6daca',0xc2d3c8]
   };
   function lightWorld(kind) {
@@ -194,6 +200,7 @@
     }
     scene.background=skyCache.get(kind);
     scene.fog=new T.FogExp2(fog,kind==='ship'?.011:.008);
+    if(kind==='tirana')world.setSky();
   }
 
   let ui=window.ArcUI, world, worldKind, hero, combat;
@@ -1017,7 +1024,11 @@
   function makeWorld(kind,level,training=false) {
     if(world){ world.dispose();world=null; }
     worldKind=kind;
-    world=window.ArcWorld.create(kind,scene,{level,stage:parliamentStage(level),macro:!!window.UTChapters,training,
+    camera.far=kind==='tirana'?1000:150;
+    camera.updateProjectionMatrix();
+    world=kind==='tirana'?window.UTTirana.create(scene,{quality:quality.profile,
+      onCollapse:event=>environmentAudio?.collapse?.(event),
+      onPropBreak:prop=>environmentAudio?.broken(prop)}):window.ArcWorld.create(kind,scene,{level,stage:parliamentStage(level),macro:!!window.UTChapters,training,
       onCollapse:event=>environmentAudio?.collapse?.(event),
       onPropBreak:prop=>environmentAudio?.broken(prop)});
     world.setLowQuality(quality.low,quality.profile);
@@ -1046,12 +1057,15 @@
     hurtAge=HURT_TIME;hurtSide=hurtFront=shakeSide=shakeAngle=hitCount=0;defeat=lastImpact=null;blastAge=9;blastPower=0;
     reticleNode.style.translate='';reticleShifted=false;
   }
+  let cycles=null;
   function cleanCombat(){
+    cycles?.dispose();cycles=null;
     world?.direction?.stop();
     voiceAttempt(stopZombieAudio);tagOwner=null;dockBossTag();
     const previous=combat;combat=null;previous?.dispose();
   }
   function resetInput(){
+    cycles?.cancelTap();
     pendingYaw=pendingPitch=0;
     if(!ui?.input)return;
     Object.assign(ui.input,{x:0,y:0,lookX:0,lookY:0,fire:false});
@@ -1092,6 +1106,7 @@
     if(inPlay){
       const prevHP = heroHP;
       makeActor(activeHero());
+      cycles?.rebind(hero);
       hero.damageLook.prepare();
       if (prevHP < 100) hero.damageLook.health(prevHP);
       heroHP = prevHP;
@@ -1248,11 +1263,12 @@
   async function start(request) {
     if(section==='loading'||section==='boot')return;
     const id=++loadingId,coop=request?.mode==='coop'&&!!request.info&&!!coopLink;
-    const mode=coop?'coop':request?.mode==='arcade'?'arcade':'training';
+    const mode=coop?'coop':request?.mode==='tirana'?'tirana':request?.mode==='arcade'?'arcade':'training';
+    const city=mode==='tirana';
     const arcade=mode==='arcade'||coop;
     // The host chooses from their co-op save. Both devices load that exact map.
     const level=coop?request.info.level:arcade?clamp(Math.trunc(Number(request.level)||1),1,progress.unlocked):1;
-    const kind=arcade?LEVELS[level-1]:WORLDS.includes(request.world)?request.world:'empty';
+    const kind=city?'tirana':arcade?LEVELS[level-1]:WORLDS.includes(request.world)?request.world:'empty';
     const handoff=!!(request.handoff&&world?.checkpoint&&worldKind===kind&&session?.won&&session.level+1===level);
     const carry=handoff&&mode==='arcade'?[!!combat?.sawActive]:null;
     const chapter=!handoff&&mode==='arcade'&&window.UTStory?.eligible(kind,level,mode,request.retry);
@@ -1261,7 +1277,7 @@
     if(chapter)menuAudio?.menu(false,.55);
     section='loading';resetInput();
     voiceAttempt(stopTauntAudio);voiceAttempt(stopZombieAudio);voiceAttempt(stopAmbience);
-    if(arcade&&!handoff){
+    if((arcade||city)&&!handoff){
       ui.showLoading(kind,level,LOAD_PROGRESS_ESTIMATE_MS);
       // Let the compositor start the bar before building either sector.
       await nextFrame();await nextFrame();
@@ -1275,7 +1291,7 @@
     frameStat={age:0,sum:0,count:0};
     player.invulnerable=false;
     exitPath=[];exitPathTime=-Infinity;routeTarget=null;
-    horror=true;
+    horror=!city;
     // Only a pristine world prepared under the intro may be reused.
     if(handoff){
       world.resumeCheckpoint(level);
@@ -1312,7 +1328,7 @@
       combat=window.UTCoopGame.create({...options,...request.info,looks,mateLook,link:coopLink});
       Object.assign(prior,player);
     }else combat=window.ArcCombat.create(options);
-    if(arcade){
+    if(arcade||city){
       while(!combat.prepareStage(9)){
         await nextFrame();if(id!==loadingId)return;
       }
@@ -1343,6 +1359,8 @@
     beginPlay();
   }
   function beginPlay(){
+    if(session.mode==='tirana'&&!cycles)cycles=window.UTBike.create({scene,world,player,hero,combat,
+      minimal:()=>quality.profile==='minimal',playing:()=>section==='playing'&&!defeat&&!devicePaused});
     resetInput();section='playing';acc=0;clock=0;hudClock=1;
     // Change the mix on actual start, including the co-op readiness barrier.
     menuAudio?.menu(false,.76);menuAudio?.reset();
@@ -1364,8 +1382,10 @@
     resetInput();
     world?.direction?.stop();
     const pair=session.mode==='coop',save=pair?coopProgress:progress;
-    const prevRecord=Number(save.best[session.level])||0;
+    const inCity=session.mode==='tirana';
+    const prevRecord=inCity?(profile.read('turno.tirana',{best:0}).best||0):Number(save.best[session.level])||0;
     let saved=true;
+    if(inCity)saved=profile.tiranaResult(session.score,stats.kills,stats.wave).saved;
     if(won&&(session.mode==='arcade'||pair)){
       const updated=profile.complete(session.level,session.score,pair);
       saved=!!updated;
@@ -1437,6 +1457,7 @@
   }
   function foreground(){devicePaused=false;clock=0;acc=0;showMenuAudio(.36);story?.resume()}
   function back(){
+    if(window.UTTouchLayout?.cancelEditor?.())return true;
     if(window.UTEpilogue?.close())return true;
     if(story){story.finish();return true}
     if(ui.back?.())return true;
@@ -1453,8 +1474,12 @@
     const profile=quality.mode==='auto'?autoQuality:quality.mode;
     reducedEffects=0;fastWindows=0;
     if(quality.profile===profile)return;
-    const low=profile==='low',high=profile==='high';
-    Object.assign(quality,{profile,low,medium:profile==='medium',high});
+    const minimal=profile==='minimal',low=minimal||profile==='low',high=profile==='high';
+    Object.assign(quality,{profile,minimal,low,medium:profile==='medium',high});
+    graphics.qualityTextures(minimal);
+    if(environmentReady)prepareEnvironment();
+    sideLight.visible=!minimal;
+    performanceLog.reset();
     renderer.shadowMap.enabled=high;
     sun.castShadow=!horror&&high;
     atmosphere?.setLowQuality(low,profile);
@@ -1500,8 +1525,8 @@
     frameStat={age:0,sum:0,count:0};
   }
   function processLook(dt){
-    pendingYaw-=(ui.input.lookX||0)*.0042*sensitivity;
-    pendingPitch=clamp(pendingPitch-(ui.input.lookY||0)*.0037*sensitivity,-.78-pitch,.66-pitch);
+    pendingYaw-=(ui.input.lookX||0)*.0042*(window.UTTouchLayout?.horizontal??sensitivity);
+    pendingPitch=clamp(pendingPitch-(ui.input.lookY||0)*.0037*(window.UTTouchLayout?.vertical??sensitivity),-.78-pitch,.66-pitch);
     ui.input.lookX=0;ui.input.lookY=0;
     // Ordinary drags arrive in full. If Android batches a very fast swipe,
     // carry the excess to subsequent frames instead of teleporting the orbit.
@@ -1536,7 +1561,8 @@
       hudClock+=dt;if(hudClock>=.09){hudClock=0;sendHUD()}
       return;
     }
-    const {vx,vz,rolling,rollYaw}=combat.movePlayer(dt,input,yaw);
+    const bikeInput=cycles?.input(input,cinematic);
+    const {vx,vz,rolling,rollYaw}=combat.movePlayer(dt,bikeInput||input,yaw);
     if(session.mode==='coop'){
       world.update(dt,[player,...(combat.partners||[combat.partner]),...combat.actors()]);
       combat.hostStep(dt,yaw,pitch);
@@ -1545,7 +1571,8 @@
     const riding=lift&&!lift.destroyed&&(session.mode==='coop'?lift.hostRiding:lift.riding);
     if(riding&&!cinematic)camera.position.y+=lift.deltaY;
     if(lift&&lift.signal!==lift.playedSignal){lift.playedSignal=lift.signal;cue('lift')}
-    const next=riding?player:world.move(player,vx*dt,vz*dt,.28,true);
+    const cycleMove=cycles?.advance(dt,vx,vz,yaw,input);
+    const next=riding?player:cycleMove||world.move(player,vx*dt,vz*dt,.28,true);
     player.vx=(next.x-player.x)/dt;player.vz=(next.z-player.z)/dt;
     player.speed=Math.hypot(player.vx,player.vz);
     if(rolling)player.vx=player.vz=0;
@@ -1573,13 +1600,14 @@
     const bias=.60*clamp(sideways/Math.max(1.0,player.speed),-1,1);
     const oldOffset=clamp(shortest(player.yaw-yaw),-1.08,1.08);
     const turn=(bias-oldOffset)*(1-Math.exp(-dt*12));
-    player.yaw=rolling?rollYaw:shortest(yaw+oldOffset+clamp(turn,-dt*6.8,dt*6.8));
+    player.yaw=cycleMove?cycleMove.yaw:rolling?rollYaw:shortest(yaw+oldOffset+clamp(turn,-dt*6.8,dt*6.8));
     hero.root.position.set(player.x,player.y,player.z);
     hero.root.rotation.y=player.yaw;
     kick*=Math.exp(-dt*12.5);
     const attack=input.fire||input.attackTap;
     input.attackTap=false;
-    if(!cinematic&&!rolling&&attack&&combat.canFire()){
+    if(!cinematic&&!rolling&&attack&&!cycles?.busy&&combat.canFire()){
+      cycles?.attack();
       if(player.sword){
         shotDirection.set(Math.sin(yaw),0,Math.cos(yaw));
         combat.fire(player,shotDirection);
@@ -1596,12 +1624,12 @@
     if(hudClock>=.09){hudClock=0;sendHUD();}
   }
   function footfall(){
-    if(player.speed>.12&&heroTime-lastStepTime>.08){
+    if(!cycles?.seated&&player.speed>.12&&heroTime-lastStepTime>.08){
       lastStepTime=heroTime;cue('step');
     }
   }
   function updateLaser(){
-    const on=!player.sword&&section==='playing'&&session?.mode!=='coop'&&!!combat&&!combat.motion.rolling&&!combat.bulletCam.active&&!defeat&&!!economy?.has('laser');
+    const on=!cycles?.handsOnBars&&!player.sword&&section==='playing'&&session?.mode!=='coop'&&!!combat&&!combat.motion.rolling&&!combat.bulletCam.active&&!defeat&&!!economy?.has('laser');
     if(!on||!hero.getMuzzleWorld(laserFrom,laserDir)){
       if(laserBeam.visible)laserBeam.visible=laserDot.visible=false;return;
     }
@@ -1625,7 +1653,7 @@
       hemisphere.intensity+=(light-hemisphere.intensity)*blend;
     }
     if(!atmosphere)return;
-    const armed=section==="playing"&&player.hp>0&&!!combat&&!combat.motion.rolling&&
+    const armed=!cycles?.handsOnBars&&section==="playing"&&player.hp>0&&!!combat&&!combat.motion.rolling&&
       (player.sword?hero.getTorchWorld?.(flashFrom,flashDir):hero.getMuzzleWorld(flashFrom,flashDir));
     atmosphere.update(Math.min(dt,.1),player,armed?flashFrom:null,armed?impact:null);
   }
@@ -1638,13 +1666,14 @@
     const slashProgress=down?-1:combat?.slashProgress??-1;
     const facing=slashProgress>=0?combat.slashYaw:yaw;
     hero.update(dt,{skTier:player.skTier||0,slash:combat?.slash??3,slashProgress,flaming:!down&&!!combat?.flaming,
-      rollProgress:combat?.motion.rollProgress||0,rollYaw:combat?.motion.rollYaw,
+      airborne:!!cycles?.seated,rollProgress:combat?.motion.rollProgress||0,rollYaw:combat?.motion.rollYaw,
       reloadProgress:combat?.reloadProgress??-1,x:pose.x,y:pose.y,z:pose.z,yaw:slashProgress>=0?facing:pose.yaw,vx:player.vx,vz:player.vz,speed:player.speed,
       moving:player.speed>.035,footHeight:floorSample,aiming:canAim&&!player.sword,
       aimYaw:facing,aimPitch:pitch,aimTarget:canAim&&!player.sword?impact:null,
       cameraPos:section==='playing'?camera.position:null,
       onFootfall:canAim?footfall:null,firing:kick,dead:down?1:0,attacking:0,
       hurtWave,hurtSide,hurtFront,time:heroTime});
+    cycles?.pose(dt,pose,yaw);
   }
   let lensRise=0;
   const lensContact={x:0,y:0,z:0,depth:0};
@@ -1658,7 +1687,7 @@
       const seconds=Math.min(.09,dt),aspect=camera.aspect,riding=onLift(),falling=player.vy<0;
       const scale=activeHero().scaleY||1;
       pivot.set(pose.x,pose.y+1.31*(.3+.7*scale),pose.z);
-      const reach=aspect<1?3.1:2.78;
+      const reach=(aspect<1?3.1:2.78)+(cycles?.camera||0)*1.12;
       const halfHeight=camera.near*Math.tan(camera.fov*Math.PI/360);
       const radius=Math.max(.105,Math.hypot(camera.near,halfHeight,aspect*halfHeight)+.017);
       const side=riding?.36:falling?0:1.16*clamp(aspect/1.5,.65,1);
@@ -1698,7 +1727,7 @@
       // metres in one frame. Slide towards the new position only while the
       // entire view is clear. Moving geometry always takes precedence.
       if(!snap&&!falling&&!riding){
-        const travel=camera.position.distanceTo(lensPrevious),step=seconds*10.8;
+        const travel=camera.position.distanceTo(lensPrevious),step=seconds*(cycles?.seated?Math.max(11,player.speed+2):10.8);
         if(travel>step&&travel<4){
           camGoal.lerpVectors(lensPrevious,camera.position,step/travel);
           if(world.cameraCast(pivot,camGoal,radius)===1)camera.position.copy(camGoal);
@@ -1946,12 +1975,13 @@
       const x=(shakenReticle.x-screenAim.x)*viewWidth*.5,y=(screenAim.y-shakenReticle.y)*viewHeight*.5;
       reticleNode.style.translate=x.toFixed(2)+'px '+y.toFixed(2)+'px';reticleShifted=true;
     }else if(reticleShifted){reticleNode.style.translate='';reticleShifted=false;}
-    if(quality.high&&!reducedEffects)renderFloorReflection();
+    if(quality.high&&!reducedEffects&&worldKind!=='tirana')renderFloorReflection();
     else{
       reflectionUniforms.uHasReflection.value=0;
       reflectionUniforms.uWetTime.value=wetTime;
     }
     if(quality.high&&reducedEffects<2&&bloomPass)bloomPass.render(scene,camera,horror?.50:.20);
+    else if(quality.minimal)window.ArcActors.renderMinimal(renderer,scene,camera);
     else renderer.render(scene,camera);
     window.ArcFX.presented(scene);
     placeBossTag();
@@ -2033,7 +2063,7 @@
     requestAnimationFrame(frame);
     if(document.hidden||devicePaused||renderer.getContext().isContextLost()){clock=0;return;}
     if(section==='menu'){
-      const flagInterval=1000/(showcase?.visible&&!quality.low?60:30);
+      const flagInterval=1000/(showcase?.visible&&!quality.low?60:quality.minimal&&!showcase?.visible?20:30);
       // Keep the cadence on high-refresh panels without accumulating drift.
       if(t+.5>=nextFlagFrame){
         if(t-nextFlagFrame>=flagInterval)nextFlagFrame=t;
@@ -2083,7 +2113,7 @@
   function getSnapshot(){
     const haveMuzzle=!!combat&&!player.sword&&hero.getMuzzleWorld(shotFrom,shotDirection);
     return {view:story?.playing?'story':section,storyTime:story?.elapsed||0,mode:session?.mode||'menu',world:worldKind,level:session?.level||0,player:{...player},yaw,pitch,
-      feedback:{heroHP,heroStage:hero?.damageLook?.stage||0,heroCoverage:hero?.damageLook?.coverage||0,
+      bike:cycles?.snapshot()||null,feedback:{heroHP,heroStage:hero?.damageLook?.stage||0,heroCoverage:hero?.damageLook?.coverage||0,
         hurtAge,shakeAngle,hitCount,lastImpact},
       combat:combat?{...combat.state()}:null,camera:{...gameplayCam},frames,scale:renderScale,
       checkpoint:world?.checkpoint?.title,parliamentStage:world?.parliamentStage,hero:activeHero().id,trial:!!session?.trial,
@@ -2202,7 +2232,7 @@
     }
   }
   async function calibrateGraphics(){
-    if(quality.mode!=='auto'||autoQuality==='low'||document.hidden||devicePaused)return;
+    if(quality.mode!=='auto'||autoQuality==='minimal'||autoQuality==='low'||document.hidden||devicePaused)return;
     // Render the actual level behind the intro. No combat session, physics,
     // input or save writes. Warm textures and shaders before timing the frames.
     const available=()=>section==='boot'&&!document.hidden&&!devicePaused&&!glCtx.isContextLost();

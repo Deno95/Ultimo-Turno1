@@ -471,6 +471,109 @@ def tablet_play(browser,origin):
         capture(page,f"{DEVICE}-skanderbeg")
 
 
+def tirana_play(browser, origin):
+    """Run the settings editor, city session and bicycle on the large viewport."""
+    with run_context(browser, origin) as visit:
+        page = visit()
+        tap(page, "#homeSettings")
+        tap(page, "#qualityMinimal")
+        require(page.evaluate("() => ArcGame.getSnapshot().quality==='minimal'"),
+                "Profilo molto basso non applicato")
+        capture(page, "21-grafica", "settings")
+        page.locator("#sensitivityX").fill("135")
+        page.locator("#sensitivityY").fill("75")
+        require(page.evaluate("""() => UTTouchLayout.horizontal===1.35 &&
+            UTTouchLayout.vertical===.75 && UTProfile.read('turno.touchLayout').vertical===.75"""),
+            "Sensibilità indipendenti non applicate")
+        tap(page, "#editTouch")
+        tap(page, "#touchAdvanced")
+        area = page.locator('[data-control="fire"].tcGrip').bounding_box()
+        x, y = area["x"]+area["width"]/2, area["y"]+area["height"]/2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        try:
+            page.mouse.move(x, y-108, steps=4)
+        finally:
+            page.mouse.up()
+        page.locator("#touchSize").fill("120")
+        page.locator("#touchAlpha").fill("85")
+        capture(page, "22-comandi", "touchLayout")
+        tap(page, "#touchApply")
+        require(page.evaluate("""() => {
+            const p=UTProfile.read('turno.touchLayout');
+            return p.custom && p.fireSize===120 && p.fireAlpha===85 && p.fireY<.74;
+        }"""), "Spostamento o dimensioni del comando non salvati")
+        tap(page, "#backBtn")
+        tap(page, "#backBtn")
+        # Reload so the renderer starts directly in the requested profile.
+        page.reload(wait_until="domcontentloaded")
+        page.locator("#interface:not([inert]) #homeCity").wait_for()
+        require(page.evaluate("""() => UTTouchLayout.horizontal===1.35 &&
+            UTTouchLayout.vertical===.75 && ArcGame.getSnapshot().qualityMode==='minimal'"""),
+            "Preferenze perse dopo il riavvio")
+        capture(page, "23-home", "home")
+        tap(page, "#homeCity")
+        page.locator("#startCity:enabled").wait_for()
+        page.locator(".cityMap canvas").wait_for()
+        require(page.locator(".cityWaves strong").all_text_contents() ==
+                ["30","50","70","90","110","130"], "Conteggi anteprima Tirana")
+        capture(page, "24-tirana-mappa", "city")
+        # Keep the disposable test player alive through slow SwiftShader captures.
+        # Spawns, steering, collision checks, mount and dismount are unmodified.
+        page.evaluate("""() => {
+            const create=ArcCombat.create;
+            ArcCombat.create=function(opts){
+                const game=create(opts);
+                if(opts.mode==='tirana') Object.defineProperty(opts.player,'invulnerable',
+                    {configurable:true,enumerable:true,get(){return true},set(value){}});
+                return game;
+            };
+        }""")
+        tap(page, "#startCity")
+        game_ready(page, "tirana", "tirana", 1)
+        page.wait_for_function("() => ArcGame.getSnapshot().enemies.length>0")
+        require(page.evaluate("""() => {
+            const s=ArcGame.getSnapshot(), b=document.querySelector('#fire').getBoundingClientRect();
+            const hud=document.querySelector('#hud').getBoundingClientRect();
+            return s.quality==='minimal' && s.combat.wave===1 && s.combat.waveSize===30 &&
+                   s.combat.waveSpeed===2 && s.combat.total===480 && s.bike?.nearby &&
+                   (b.y+b.height/2-hud.y)/hud.height<.74 && b.width>120;
+        }"""), "Ingresso, prima ondata o layout errati a Tirana")
+        capture(page, "25-tirana")
+        tap(page, "#bikeBtn")
+        page.wait_for_function("() => ArcGame.getSnapshot().bike?.state==='ride'")
+        start = page.evaluate("() => ArcGame.getSnapshot().player")
+        page.keyboard.down("w")
+        try:
+            page.wait_for_function("""p => {
+                const s=ArcGame.getSnapshot();
+                return s.bike?.riding && s.bike.spin>0 &&
+                       Math.hypot(s.player.x-p.x,s.player.z-p.z)>.22;
+            }""", arg={"x":start["x"], "z":start["z"]})
+        finally:
+            page.keyboard.up("w")
+        capture(page, "26-tirana-bici")
+        tap(page, "#bikeBtn")
+        page.wait_for_function("""() => {
+            const b=ArcGame.getSnapshot().bike;
+            return b?.state==='foot' && !b.riding && b.nearby;
+        }""")
+        tap(page, "#pauseBtn")
+        page.locator(".cityPaused canvas").wait_for()
+        require(page.evaluate("""() => {
+            const canvas=document.querySelector('.cityPaused canvas');
+            const ctx=canvas.getContext('2d'), pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+            for(let i=0;i<pixels.length;i+=4)
+                if(pixels[i]===226 && pixels[i+1]===37 && pixels[i+2]===59)return true;
+            return false;
+        }"""), "Indicatore di posizione mancante")
+        capture(page, "27-tirana-pausa", "pause")
+        tap(page, "#leaveBtn")
+        page.locator("#homeCity").wait_for()
+        require(page.locator("#bikeBtn").is_hidden(), "Bicicletta rimasta attiva nel menu")
+        print("Tirana · Molto bassa, comandi, prima ondata e bicicletta verificati", flush=True)
+
+
 def ship_collapse(browser, origin):
     """Fixed test camera. Render the real ship, including both decks, in isolation."""
     with run_context(browser, origin) as visit:
@@ -583,15 +686,12 @@ def main():
     parser.add_argument("--coop", action="store_true", help="Prova anche due client con bridge LAN locale")
     opts = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True, parents=True)
-    if DEVICE=='compact' and not (ASSETS/'tirana-map.js').exists():
-        # One-time open map preflight for the Tirana beta.
-        import subprocess,sys
-        subprocess.run([sys.executable,'-m','pip','install','--only-binary=:all:','osmium','shapely'],check=True)
-        subprocess.run([sys.executable,'tools/tirana_extract.py',str(OUTPUT/'tirana-osm.json.gz')],check=True)
     with serve() as origin, sync_playwright() as pw:
         browser = launch(pw)
         try:
             if DEVICE != "phone":
+                if DEVICE == "large":
+                    tirana_play(browser, origin)
                 check_upgrades(browser,origin)
                 tablet_play(browser,origin)
                 if DEVICE == "compact":

@@ -3,7 +3,7 @@
    Ground is continuous. All scenery uses the world's own breakable batches. */
 (function(host){
  'use strict';
- function build({kind,H,lamp,ground,box,block,cyl,post,shape,roof,sign,zone,spawn,glass,plant,prop}){
+ function build({kind,H,lamp,ground,box,block,cyl,post,shape,roof,sign,zone,spawn,glass,plant,prop,parkedCar}){
   if(kind!=='office'&&kind!=='parliament')return;
   const office=kind==='office',pi=Math.PI,sides=[-1,1];
   const brass='#cd9650',iron='#313e49',black='#17242d',steel='#647987',concrete='#93a0a4',
@@ -324,6 +324,7 @@
   // The abandoned saloons belong to the same breakable groups as the
   // wheels and cabin. Park them on opposite curbs to leave a moving lane.
   function saloon(x,t,tone,dir){
+   if(parkedCar?.(x,t,tone,-dir,176))return;
    prop('metal',176,p=>{
     p.tint=tone;
     block(tone,x,.22,t,1.94,.76,4.71,'metal');

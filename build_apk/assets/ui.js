@@ -8,6 +8,7 @@
   flame:'<path d="M12 22c-4 0-7.5-2.9-7.5-7.3 0-3.1 1.8-6.1 3.7-7.8-.2 2.2.6 3.2 1.8 3.7 2.5-2.2 3.1-5.9 1.1-9.1C17 4.3 20 9.6 19.5 15c-.4 3.8-3.4 7-7.5 7Z"/><path d="M10 21c-1.5-3.2 1.3-4.8 2.2-7.2 2 2.2 3.1 4.6 1.8 7.2"/>',
   roll:'<path d="M5 10a8 8 0 1 1 1.4 7M2 6l3 5 5-3M8 16l2-3 3 2 3-4"/><circle cx="11" cy="9" r="1.6"/>',
   arcade:'<path d="M5 8h14l2 11-2 1-4-4H9l-4 4-2-1 2-11Z"/><path d="M7 11v4m-2-2h4"/><circle cx="15" cy="12" r="1"/><circle cx="18" cy="15" r="1"/>',
+  city:'<path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/>',
   training:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="m12 12 7-7"/>',
   figure:'<circle cx="12" cy="8" r="3.4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2M3 8V4h4m10 0h4v4"/>',
   figures:'<circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0m0-14a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5"/>',
@@ -35,6 +36,7 @@
   shield:'<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6Z"/>',flag:'<path d="M5 21V4m1 1c6-4 7 4 14 0v9c-7 4-8-4-14 0"/>'
  };
  const datasets = {
+  tirana:['Tirana','Open World','city'],
   house:['Casa','Dalle stanze della villa al giardino recintato.','house'],
   ship:['Nave','Dalla stiva al ponte scoperto, fino a prua.','ship'],
   office:['Compagnia','Sala macchine, server farm e laboratorio attico.','office'],
@@ -58,11 +60,11 @@
  const rawSettings=read('settings',{})||{};
  // Previous builds also saved 'high' after an unrelated sensitivity change.
  // Keep explicit low power choices. The new marker distinguishes manual high.
- const labels={low:'Bassa',medium:'Media',high:'Alta'};
+ const labels={minimal:'Molto bassa',low:'Bassa',medium:'Media',high:'Alta'};
  const preference=rawSettings.quality;
  const config={sensitivity:limit(Number(rawSettings.sensitivity)||1,.45,1.9),leftHanded:!!rawSettings.leftHanded,
   shipMotion:rawSettings.shipMotion!==false,
-  quality:preference==='low'||preference==='medium'||preference==='high'&&rawSettings.qualityVersion===2?preference:'auto'};
+  quality:preference==='minimal'||preference==='low'||preference==='medium'||preference==='high'&&rawSettings.qualityVersion===2?preference:'auto'};
  let autoQuality='';
  function saveSettings(){write('settings',{...config,qualityVersion:2})}
  let cb={},screen='boot',setupMode='arcade',world='house',level=1,maxLevel=1,settingsFrom='home',noticeTimer=0;
@@ -167,7 +169,7 @@
  }
  function beginLesson(){
   finishLesson();
-  const first=game.level===1&&game.mode!=='training'&&!read('guide',false);
+  const first=game.level===1&&game.mode!=='training'&&game.mode!=='tirana'&&!read('guide',false);
   if(!first&&!game.guide&&!game.trial)return;
   if(first)write('guide',true);
   lesson={elapsed:0,last:performance.now(),done:new Set(),target:''};
@@ -691,7 +693,7 @@
   reconnecting(null);
   game.trial=game.guide=false;
   campaignLabel();
-  if(game.mode==='coop')game.mode='training';
+  if(game.mode==='coop'||game.mode==='tirana')game.mode='training';
   const online=internetAvailable();
   $('homeCoop').hidden=!window.TurnoLAN&&!online;
   textIf('coopBadge',online?'Internet / Wi-Fi':'Wi-Fi');
@@ -782,7 +784,7 @@
  function syncSettings(){document.body.classList.toggle('lefty',config.leftHanded);cb.settings?.(copy(config))}
  const autoDetail=()=>autoQuality?'Profilo · '+labels[autoQuality]:'All’avvio';
  function setAutoQuality(key){
-  if(!['low','medium','high'].includes(key))return;
+  if(!['minimal','low','medium','high'].includes(key))return;
   autoQuality=key;
   if(screen==='settings')textIf('qualityAutoDetail',autoDetail())
  }
@@ -791,7 +793,8 @@
   const quality=section('Qualità grafica'),choices=el('div','choiceGrid qualityChoices');
   choices.setAttribute('role','group');choices.setAttribute('aria-label','Qualità grafica');
   quality.append(choices);
-  for(const [key,title,detail] of [['auto','Automatica',autoDetail()],['low',labels.low,'Più fluidità'],
+  for(const [key,title,detail] of [['auto','Automatica',autoDetail()],
+    ['minimal',labels.minimal,'Massima fluidità'],['low',labels.low,'Meno effetti'],
     ['medium',labels.medium,'Equilibrata'],['high',labels.high,'Tutti i dettagli']]){
    const b=button('','choice',()=>{
     if(config.quality===key)return;
@@ -801,7 +804,7 @@
    },'quality'+key[0].toUpperCase()+key.slice(1));
    b.dataset.quality=key;
    const text=el('span'),note=el('small','',detail);
-   if(key==='auto')note.id='qualityAutoDetail';
+   if(key==='auto'){note.id='qualityAutoDetail';b.style.gridColumn='1 / -1'}
    text.append(el('strong','',title),note);
    b.append(text,icon('check'));selected(b,config.quality===key);choices.append(b)
   }
@@ -811,14 +814,10 @@
   motionCheck.onchange=()=>{config.shipMotion=motionCheck.checked;saveSettings();syncSettings()};
   motion.append(el('span','','Rollio lieve sulla nave'),motionCheck);
   body().append(motion);
-  const aim=section('Sensibilità della visuale'),ln=el('div','range-line'),slide=el('input'),out=el('output');
-  slide.id='sensitivity';slide.setAttribute('aria-label','Sensibilità della visuale');slide.type='range';slide.min='.45';slide.max='1.9';slide.step='.05';slide.value=String(config.sensitivity);
-  const pct=()=>Math.round(config.sensitivity*100)+'%';out.textContent=pct();
-  slide.oninput=()=>{config.sensitivity=Number(slide.value);out.textContent=pct();syncSettings()};slide.onchange=saveSettings;
-  ln.append(slide,out);aim.append(ln);
+  window.UTTouchLayout?.sensitivityPanel?.(body(),{el,button,section},config.sensitivity);
   window.UTWaveHUD?.settings(body());
   const label=el('label','checkRow');label.append(el('span','','Comandi per mancini'));const ck=el('input');ck.id='southpaw';ck.type='checkbox';ck.checked=config.leftHanded;ck.onchange=()=>{config.leftHanded=ck.checked;saveSettings();syncSettings()};label.append(ck);body().append(label);
-  if(window.UTTouchLayout)body().append(optsRow('Dimensioni e posizione','settings',editTouchLayout,'editTouch'));
+  if(window.UTTouchLayout)body().append(optsRow('Personalizza comandi','settings',editTouchLayout,'editTouch'));
   if(from==='home')window.UTProfile.controls(body());
   const metrics=window.ArcGame?.performance?.();
   if(metrics?.frames>0){
@@ -891,6 +890,10 @@
   $('levelLoading').classList.toggle('inTeam',coop);
   $('coopLoading').hidden=!coop;
   if(coop)showCoopLoading();
+  if(kind==='tirana'){
+   textIf('loadingLevel','Open World   /   Sopravvivenza');
+   textIf('loadingWorld','Tirana');setScreen('loading');return
+  }
   const c=chapter(number);
   $('loadingLevel').textContent=(coop?'Co-op':'Campagna')+'  /  '+(c?c.world+(c.duel?'':'  /  '+stopLabel(c)):'Livello '+String(number).padStart(2,'0'));
   $('loadingWorld').textContent=c?.title||datasets[kind][0];
@@ -1100,9 +1103,9 @@
  function pauseFooter(coop,pending){
   const leave=button(coop?'Lascia la stanza':'Menu principale','soft',()=>{
    if(coop){leaveCoop();return}
-   if(game.mode!=='arcade'||!(game.kills>0)){exitToMenu();return}
+   if(!['arcade','tirana'].includes(game.mode)||!(game.kills>0)){exitToMenu();return}
    panel('confirmExit','Tornare al menu?');
-   body().append(el('p','stageCard sceneNote','Perderai i progressi di questa tappa. Potrai ricominciare da '+travelTitle(game.level)+'.'));
+   body().append(el('p','stageCard sceneNote',game.mode==='tirana'?'La prossima partita a Tirana ripartirà dalla prima ondata.':'Perderai i progressi di questa tappa. Potrai ricominciare da '+travelTitle(game.level)+'.'));
    foot().append(button('Annulla','soft',()=>openPause(),'keepPlaying'));
    footer('Esci',exitToMenu,'confirmLeave')
   },'leaveBtn');
@@ -1128,7 +1131,11 @@
    if(!pending)confirmPause();
    return
   }
-  panel('pause','In pausa');
+  panel('pause',game.mode==='tirana'?'Tirana · In pausa':'In pausa');
+  if(game.mode==='tirana'){
+   const snap=window.ArcGame.getSnapshot();
+   body().append(window.UTOpenWorld.pause(el,snap))
+  }
   const c=game.mode==='arcade'&&chapter(game.level);
   if(c){
    const checkpoint=el('div','stageCard sceneNote');
@@ -1168,7 +1175,7 @@
   const title=el('div','shopInfo');
   const description='Monouso. Attivala e spara con la SAW per avere munizioni infinite fino a fine mondo, sconfitta o uscita. Escluso il Training.';
   title.append(el('strong','','∞  No ricarica'),el('small','',active?'Munizioni infinite fino a fine mondo, sconfitta o uscita.':
-   ready?'Carica attivata. Si consuma al primo colpo di SAW in Arcade o co-op. Dura fino a fine mondo, sconfitta o uscita.':
+   ready?'Carica attivata. Si consuma al primo colpo di SAW in Arcade, Tirana o co-op. Dura fino a fine mondo, sconfitta o uscita.':
    stored?'Carica in riserva. Attivala solo quando vuoi usarla.':description));
   const label=active?'In uso':ready?'Disattiva':stored?'Attiva carica':fmt(price);
   const buy=button(label,'shopBuy',()=>{
@@ -1245,6 +1252,16 @@
    const state=st?.state||'buy';
    const b=button(state==='buy'?fmt(price):labels[state]||'—','shopBuy',()=>{
     if(b.disabled||!b.isConnected)return;
+    if(id==='launcher'){
+     const restore=()=>{
+      const y=list.scrollTop;
+      storePanel();
+      const items=body().querySelector('.shopList');
+      if(items)items.scrollTop=y;
+     };
+     confirmPurchase(name,desc,price,()=>cb.buy?.(id)||{ok:false,msg:'Non disponibile'},restore);
+     return
+    }
     b.disabled=true;
     const res=cb.buy?.(id)||{ok:false,msg:'Non disponibile'};
     if(!res.ok)notice(res.msg||'Acquisto non riuscito');
@@ -1257,7 +1274,8 @@
   };
   if(storeTab==='ARMI'){
    for(const w of cat.weapons){
-    const x=window.ArcCombat.upgradedStats(w.id)||w.stats,desc='Riserva '+x.reserve+(x.pen>1?' · Perforazione '+x.pen:'')+(w.id==='m249'?' · No ricarica in Potenziamenti':'');
+    const x=window.ArcCombat.upgradedStats(w.id)||w.stats;
+    const desc=w.id==='launcher'?'Permanente · Selezionabile con Armi, anche in co-op. Riserva infinita e ricarica normale. Sostituisce il bonus a tempo.':'Riserva '+x.reserve+(x.pen>1?' · Perforazione '+x.pen:'')+(w.id==='m249'?' · No ricarica in Potenziamenti':'');
     row(w.id,w.name,desc,w.price,status[w.id],x)
    }
   }else{
@@ -1308,6 +1326,15 @@
  }
  function finish(won,data={}){
   finishLesson();
+  if(data.mode==='tirana'){
+   panel('result',won?'Tirana liberata':'Tirana · Fine partita');
+   const best=Math.max(data.score||0,data.prevRecord||0);
+   body().append(el('p','stageCard sceneNote',won?'Hai superato tutte e sei le ondate.':'Hai raggiunto l’ondata '+(data.wave||1)+' di 6.'));
+   resultGrid([['Zombie',String(data.kills||0)+' / 480'],['Punteggio',String(data.score||0)],['Record',String(best)]]);
+   if(data.saved===false)body().append(el('p','hint','Record non salvato'));
+   body().append(optsRow('Menu principale','exit',exitToMenu));
+   footer('Rigioca a Tirana',()=>cb.retry?.(),'retryBtn').append(icon('retry'));return
+  }
   if(data.trial||game.trial){
    panel('result','Prova conclusa');
    body().append(el('p','sceneNote','Puoi riprovare la combo o tornare alla scelta del personaggio.'));
@@ -1375,6 +1402,7 @@
   body().append(optsRow('Menu principale','exit',exitToMenu))
  }
  function back(){
+  if(window.UTTouchLayout?.cancelEditor?.())return true;
   if(!$('reconnect').hidden){leaveCoop();return true}
   if(screen==='customHero'){window.UTCustom.back();return true}
   if(document.body.dataset.story){cb.skipStory?.();return true}
@@ -1395,7 +1423,7 @@
   if(screen==='privacy'||screen==='touchLayout'){settingsPanel(settingsFrom);return true}
   if(screen==='settings'){if(settingsFrom==='pause')openPause();else openMenu();return true}
   if(screen==='result'){exitToMenu();return true}
-  if(screen==='setup'||screen==='heroes'){openMenu();return true}
+  if(screen==='setup'||screen==='city'||screen==='heroes'){openMenu();return true}
   return false
  }
  function textIf(id,value){const n=$(id),s=String(value);if(n.textContent!==s)n.textContent=s}
@@ -1574,9 +1602,9 @@
   if(ammoRead.dataset.special!==special)ammoRead.dataset.special=special;
   if(armed)renderWeaponOptions();
   textIf('roomText',game.room||datasets[game.world]?.[0]||'Training');
-  const zone=game.zoneName||game.room||'',c=game.mode==='training'?null:chapter(game.level);
-  textIf('levelTag',game.trial?'Prova di Skanderbeg':game.mode==='training'?(game.targetsOn?'Training  /  Bersagli colpiti '+(game.targetHits||0):'Training'):(c?(c.duel?'Duello':c.world+' · '+c.part+'/3'):'Liv. '+(game.level||1)+'  /  '+zone)+(game.wave?'  /  Ondata '+game.wave:''));
-  const score=$('hudScore');score.hidden=game.mode!=='arcade';if(!score.hidden)textIf('hudScore',(game.score||0)+' pt');
+  const zone=game.zoneName||game.room||'',c=game.mode==='training'||game.mode==='tirana'?null:chapter(game.level);
+  textIf('levelTag',game.mode==='tirana'?'Tirana  /  Ondata '+(game.wave||1)+' di 6':game.trial?'Prova di Skanderbeg':game.mode==='training'?(game.targetsOn?'Training  /  Bersagli colpiti '+(game.targetHits||0):'Training'):(c?(c.duel?'Duello':c.world+' · '+c.part+'/3'):'Liv. '+(game.level||1)+'  /  '+zone)+(game.wave?'  /  Ondata '+game.wave:''));
+  const score=$('hudScore');score.hidden=game.mode!=='arcade'&&game.mode!=='tirana';if(!score.hidden)textIf('hudScore',(game.score||0)+' pt');
   $('hud').classList.toggle('inTrial',!!game.trial);
   if(game.trial){
    textIf('countLabel','Fine prova');
@@ -1606,9 +1634,9 @@
  }
  function equip(id){
   if(swordReady()||id==='sword'||game.mode==='coop'&&$('armsBtn').hidden)return;
-  if(id==='launcher'){
+  if(id==='launcher'&&!(game.weapons||[]).includes(id)){
    if(game.overdrive>0&&game.weapon==='launcher'){closeArms();return}
-   notice('Lanciagranate disponibile solo durante il power-up (15s/60s)');
+   notice('Bonus di 15 s ogni minuto. Sbloccalo per sempre in Armeria.');
    return
   }
   if((game.weapons||[]).includes(id)){
@@ -1617,9 +1645,9 @@
   }
  }
  function renderWeaponOptions(){
-  // The timer is the only way to equip the launcher.
+  // The permanent launcher appears in this player's authoritative inventory.
   const od=game.overdrive>0&&game.weapon==='launcher';
-  const available=(game.weapons||[]).filter(id=>id!=='launcher'),table=game.ammoTable||{};
+  const available=game.weapons||[],table=game.ammoTable||{};
   const finite=available.filter(id=>table[id]&&table[id][1]!==Infinity);
   const signature=[available.join(','),od,game.weapon,game.specialAmmo,game.sawActive,progression.sawArmed(),finite.map(id=>table[id].join('/')).join(',')].join('|');
   if(signature===weaponSignature)return;
@@ -1630,7 +1658,7 @@
    // Store guns appear once bought; the base set shows its locks.
    if((id==='shotgun'||!['pistol','ak','launcher'].includes(id))&&!can)continue;
    const b=button('','choice',()=>equip(id));b.dataset.equip=id;b.disabled=!can;b.append(icon(can?(game.weapon===id?'check':'ammo'):'lock'),el('span','',title));
-   if(id==='launcher')b.append(el('small','specialCharges',od?'Attivo':'15 s / 60 s'));
+   if(id==='launcher')b.append(el('small','specialCharges',can?'Permanente':od?'Attivo':'15 s / 60 s'));
    else if(id==='m249'&&(game.sawActive||game.mode!=='training'&&progression.sawArmed()))b.append(el('small','specialCharges',game.sawActive?'∞ No ricarica':'∞ Al primo colpo'));
    else if(id==='shotgun')b.append(el('small','specialCharges',game.specialAmmo+' '+(game.specialAmmo===1?'carica':'cariche')));
    else if(finite.includes(id))b.append(el('small','specialCharges',table[id][0]+'/'+table[id][1]));
@@ -1728,6 +1756,12 @@
    if(game.mode==='coop'&&(screen==='loading'||screen==='interlude'))leaveCoop();
   };
   $('homeContinue').onclick=continueCampaign;
+  $('homeCity').onclick=()=>{
+   panel('city','Tirana');
+   const go=footer('Entra a Tirana',()=>{if(screen==='city'&&!go.disabled)startSession({mode:'tirana',world:'tirana',level:1})},'startCity');
+   go.append(icon('play'));
+   window.UTOpenWorld.preview(body(),go,el)
+  };
   $('homeTraining').onclick=()=>enterSetup('training');$('homeArcade').onclick=()=>enterSetup('arcade');
   $('homeHeroes').onclick=heroPanel;$('homeStore').onclick=()=>storePanel('home');
   $('homeSettings').onclick=()=>settingsPanel('home')

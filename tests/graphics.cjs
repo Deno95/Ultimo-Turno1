@@ -12,7 +12,22 @@ assert.equal(ceiling(undefined,gl),'medium');
 assert.equal(ceiling({},{}),'medium');
 assert.equal(ceiling({hardwareConcurrency:8},{maxTextureSize:2048}),'low');
 assert.equal(preference('unknown'),'auto');assert.equal(preference('high'),'high');
-for(const level of ['low','medium','high']){
+assert.equal(ceiling({hardwareConcurrency:4,deviceMemory:2},gl),'minimal');
+assert.equal(ceiling({hardwareConcurrency:8,deviceMemory:1},gl),'minimal');
+assert.equal(UTGraphics.antialias('minimal',{}),false);
+assert.equal(UTGraphics.antialias('auto',{deviceMemory:1}),false);
+assert.equal(UTGraphics.antialias('high',{deviceMemory:1}),true);
+assert.equal(classify('medium',[104,101,108,16]),'minimal');
+for(const [w,h] of [[640,320],[854,393],[1280,720],[2560,1600]]){
+ const cap=limit('minimal',w,h,3);
+ assert(cap<limit('low',w,h,3)&&cap*cap*w*h<=320001);
+ let scale=cap;
+ for(let i=0;i<20;i++)scale=adapt('minimal',48,scale,cap);
+ assert(scale>=.6*cap&&scale<cap*.8);
+ for(let i=0;i<20;i++)scale=adapt('minimal',15,scale,cap);
+ assert.equal(scale,cap);
+}
+for(const level of ['minimal','low','medium','high']){
  assert.equal(preference(level),level);
  const scale=limit(level,932,430,3);
  assert(adapt(level,50,scale,scale)<scale);
@@ -33,6 +48,7 @@ async function bench(candidate,delay,available=()=>true){
  return {tier,count};
 }
 (async()=>{
+ assert.deepEqual(await bench('minimal',16),{tier:'minimal',count:0});
  assert.deepEqual(await bench('low',16),{tier:'low',count:0});
  assert.deepEqual(await bench('high',16),{tier:'high',count:11});
  assert.equal((await bench('high',33)).tier,'medium');

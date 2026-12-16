@@ -87,6 +87,7 @@
    view.weapons.push(id);
    if(id!=='shotgun'&&id!=='sword')view.ammoTable[id]=[count,stock===-1?Infinity:stock];
   }
+  view.permanentLauncher=view.weapons.includes('launcher');
   // Keep the previous destination reference to reuse the pathfinding cache.
   const d=s.d,t=view.destination;
   if(!d)view.destination=null;
@@ -141,7 +142,7 @@
    host.ArcCombat.applyHero(p,entry.id);
    Object.assign(p,{seat:i,x:origin.x+(i%2?.55:-.55),y:origin.y,z:origin.z+(i>=2?.88:0),yaw:origin.yaw||0,
     vx:0,vz:0,vy:0,speed:0,hp:p.maxHp,invulnerable:false,
-    skTier:p.sword?entry.skTier||0:0,boosts:entry.boosts||{damage:0,speed:0,reload:0},saw:entry.saw===true});
+    skTier:p.sword?entry.skTier||0:0,boosts:entry.boosts||{damage:0,speed:0,reload:0},saw:entry.saw===true,launcher:entry.launcher===true&&!p.sword});
    const held=p.sword?'sword':'pistol';
    const actor=self?null:host.ArcActors.create({...look,skTier:p.skTier},false);
    if(actor){actor.equip(held);actor.damageLook.prepare();scene.add(actor.root)}
@@ -162,7 +163,7 @@
   let heldFire=false,active=true,age=0,sendClock=0,lastPose=0,gotFrame=false,requestedReload=false,requestedRoll=false,
    tap=false,ended=false,request=0,game=null,replica=null,sawSpent=!!savedRun?.spent,sendInterval=.05;
   function equip(id){
-   if(!active||ended||player.hp<=0||player.sword||id==='sword'||!arms.includes(id)||id==='launcher')return false;
+   if(!active||ended||player.hp<=0||player.sword||id==='sword'||!arms.includes(id)||(id==='launcher'&&!player.launcher))return false;
    if(game)return game.equip(id);
    if(view.overdrive>0||!view.weapons.includes(id))return false;
    request=arms.indexOf(id)+1;return true;
@@ -268,6 +269,7 @@
    for(const r of members){
     const i=r.i,s=i?expand(stats[i],full[0]):stats[0];
     if(!poseValid(poses[i],r.p.maxHp)||!validStatus(s,level,variant,count)||!matches(poses[i],s.w[0],r.p.sword)||
+       s.m.some(row=>row[0]==='launcher')!==r.p.launcher||
        s.n[3]<r.status.personalKills||s.n[2]!==stats[0].n[2]||s.f[flags.indexOf('sawActive')]&&(!r.p.saw||r.p.sword))return false;
     full.push(s);kills+=s.n[3];
    }

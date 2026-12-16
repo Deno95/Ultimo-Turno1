@@ -4,7 +4,7 @@
  'use strict';
  // Game and resume protocols have different lifetimes. Negotiate the game
  // first so an older client cannot enter a map with different collision rules.
- const VERSION='UT/2.4/9',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
+ const VERSION='UT/2.5/10',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
  // Standalone WebViews and tests can establish a link before loading Three.
  const quotas=[12,24,36,42,48,54,60,66,72,72,77,82,86];
  const quota=(level,variant,count)=>host.ArcCombat?.coopQuota?.(level,variant,count)??
@@ -65,13 +65,14 @@
  const rank=(value,max)=>Number.isInteger(value)&&value>=0&&value<=max;
  const validCount=count=>rank(count,4)&&count>=2;
  function validHero(p){
-  if(!record(p)||!hero(p.id)||Object.keys(p).length!==5||typeof p.saw!=='boolean'||p.id==='skanderbeg'&&p.saw||
+  if(!record(p)||!hero(p.id)||Object.keys(p).length!==(p.launcher===true?6:5)||
+    (p.launcher!==undefined&&(p.launcher!==true||p.id==='skanderbeg'))||typeof p.saw!=='boolean'||p.id==='skanderbeg'&&p.saw||
     !rank(p.skTier,p.id==='skanderbeg'?3:0)||!record(p.boosts)||Object.keys(p.boosts).length!==3||
     !['damage','speed','reload'].every(k=>rank(p.boosts[k],4)))return false;
   return p.id==='custom'?customOK(p.custom):p.custom===null;
  }
  function sameHero(a,b){
-  return a.id===b.id&&a.skTier===b.skTier&&a.saw===b.saw&&
+  return a.id===b.id&&a.skTier===b.skTier&&a.saw===b.saw&&a.launcher===b.launcher&&
    Object.keys(a.boosts).every(k=>a.boosts[k]===b.boosts[k])&&
    (!a.custom||Object.keys(a.custom).every(k=>a.custom[k]===b.custom[k]));
  }
@@ -90,6 +91,7 @@
    return {id,custom:id==='custom'?host.ArcEconomy?.customHero:null,
     skTier:id==='skanderbeg'?opts?.skTier??profile?.skTier?.()??0:0,
     boosts:{damage:b.damage??0,speed:b.speed??0,reload:b.reload??0},
+    ...(id!=='skanderbeg'&&(opts?.launcher??host.ArcEconomy?.owns?.('launcher'))?{launcher:true}:{}),
     saw:id!=='skanderbeg'&&!!(opts?.saw??profile?.sawArmed?.())};
   }
   function leave(){
