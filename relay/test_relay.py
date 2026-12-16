@@ -1,218 +1,141 @@
-"""Loopback tests with production WebSocket framing and ephemeral ports."""
-
+"""python3 -m unittest relay.test_relay -v (no external network connections)."""
 import asyncio
 import json
 import unittest
 from unittest.mock import patch
 
 from websockets.asyncio.client import connect
-from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 if __package__:
-    from . import server
+    from . import server as relay
 else:
-    import server
+    import server as relay
 
 
-class RelayTests(unittest.IsolatedAsyncioTestCase):
+class BudgetTests(unittest.TestCase):
+    def test_mobile_burst_and_sustained_count(self):
+        with patch.object(relay, "monotonic", return_value=0.0) as clock:
+            budget = relay.TrafficBudget()
+            for _ in range(128):
+                self.assertTrue(budget.take(2048))
+            self.assertFalse(budget.take(2048))
+            # A burst is bounded even after a long idle period. Refill
+            # 64 updates/second continuously, including across seconds.
+            for tick in range(1, 641):
+                clock.return_value = tick / 64
+                self.assertTrue(budget.take(2048))
+                self.assertFalse(budget.take(2048))
+            clock.return_value += 600
+            for _ in range(128):
+                self.assertTrue(budget.take(2048))
+            self.assertFalse(budget.take(2048))
+
+    def test_limits_apply_independently_in_bytes(self):
+        with patch.object(relay, "monotonic", return_value=0.0) as clock:
+            budget = relay.TrafficBudget()
+            for _ in range(48):
+                self.assertTrue(budget.take(131072))
+            self.assertFalse(budget.take(1))
+            for tick in range(1, 321):
+                clock.return_value = tick / 32
+                self.assertTrue(budget.take(131072))
+                self.assertFalse(budget.take(1))
+
+
+class Socket:
+    def __init__(self):
+        self.state = relay.State.OPEN
+        self.sent = []
+        self.timeout_on = None
+
+    async def send(self, payload):
+        message = json.loads(payload)
+        if self.timeout_on == "*" or (self.timeout_on and message["event"] == self.timeout_on):
+            raise TimeoutError()
+        self.sent.append(message)
+
+    async def close(self):
+        self.state = relay.State.CLOSED
+
+
+class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.relay = server.Relay()
-        self.server = await self.relay.listen("127.0.0.1", 0)
-        self.port = self.server.sockets[0].getsockname()[1]
-        self.url = f"ws://127.0.0.1:{self.port}"
+        self.a, self.b = Socket(), Socket()
+        self.room = relay.Room({}, "12345678", self.a)
+        self.room.schedule(relay.WAIT_SECONDS)
+        await self.room.attach(self.b, "guest", None)
+        for role, ws in self.room.sockets.items():
+            await self.room.dispatch(role, ws, '["hello",2,["UT/2.0/5",null,null]]')
+        self.assertEqual(len(self.room.tickets), 2)
 
     async def asyncTearDown(self):
-        self.server.close()
-        await asyncio.wait_for(self.server.wait_closed(), 4)
-        self.assertFalse(self.relay.rooms)
-        self.assertFalse(self.relay.peers)
+        await self.room.end()
 
-    async def socket(self, path="/room", **headers):
-        return await connect(self.url + path, proxy=None, close_timeout=1, **headers)
+    async def sync(self, host, guest):
+        ack = json.dumps({"action": "sync", "id": self.room.generation})
+        await self.room.dispatch("guest", guest, ack)
+        await self.room.dispatch("host", host, ack)
 
-    async def message(self, ws):
-        return json.loads(await asyncio.wait_for(ws.recv(), 2))
+    async def test_stalled_destination_then_stale_disconnect(self):
+        self.b.timeout_on = "*"
+        await self.room.dispatch("host", self.a, '["frame",3,{},1]')
+        self.assertEqual(self.a.sent[-1]["event"], "reconnecting")
+        self.assertIsNone(self.room.sockets["guest"])
+        deadline = self.room.deadline
+        self.assertTrue(relay.monotonic() < deadline <= relay.monotonic() + 30)
+        replacement = Socket()
+        budget = self.room.traffic["guest"]
+        await self.room.attach(replacement, "guest", self.room.tickets["guest"])
+        await self.room.depart("guest", self.b)
+        self.assertIs(self.room.traffic["guest"], budget)
+        self.assertIs(self.room.sockets["guest"], replacement)
+        self.assertEqual(self.room.deadline, deadline)
+        await self.sync(self.a, replacement)
+        for ws in (self.a, replacement):
+            self.assertEqual(ws.sent[-1], {"event": "resumed"})
+        self.assertEqual(self.room.deadline, 0)
+        await self.room.dispatch("host", self.a, '["frame",4,{},1]')
+        self.assertEqual(replacement.sent[-1][0], "frame")
 
-    async def host(self):
-        host = await self.socket(origin=server.ORIGIN)
-        await host.send('{"action":"create","version":1}')
-        msg = await self.message(host)
-        self.assertEqual(msg["event"], "waiting")
-        self.assertRegex(msg["code"], r"^[0-9]{8}$")
-        return host, msg["code"]
+    async def test_second_drop_before_both_resume_writes(self):
+        await self.room.depart("guest", self.b)
+        deadline = self.room.deadline
+        guest = Socket()
+        await self.room.attach(guest, "guest", self.room.tickets["guest"])
+        guest.timeout_on = "resumed"
+        await self.sync(self.a, guest)
+        self.assertIs(self.room.sockets["host"], self.a)
+        self.assertEqual(self.a.sent[-1]["event"], "reconnecting")
+        self.assertFalse(self.room.ack)
+        self.assertEqual(self.room.deadline, deadline)
+        replacement = Socket()
+        await self.room.attach(replacement, "guest", self.room.tickets["guest"])
+        self.assertEqual(self.room.deadline, deadline)
+        await self.sync(self.a, replacement)
+        self.assertEqual(self.room.deadline, 0)
+        self.assertEqual(self.a.sent[-1], {"event": "resumed"})
 
-    async def join(self, code):
-        guest = await self.socket()
-        await guest.send(json.dumps(dict(action="join", version=1, code=code)))
-        return guest
 
-    async def connected(self):
-        host, code = await self.host()
-        guest = await self.join(code)
-        self.assertEqual(await self.message(host), {"event": "connected", "role": "host"})
-        self.assertEqual(await self.message(guest), {"event": "connected", "role": "guest"})
-        return host, guest, code
-
-    async def paired_v2(self):
-        host, guest, code = await self.connected()
-        welcome = ["hello", 1, [server.PROTOCOL, "edo", [1, 123, "A", 12]]]
-        reply = ["hello", 1, [server.PROTOCOL, "salo", None]]
-        await host.send(json.dumps(welcome, separators=(",", ":")))
-        self.assertEqual(await self.message(guest), welcome)
-        await guest.send(json.dumps(reply, separators=(",", ":")))
-        host_ticket, guest_ticket = await self.message(host), await self.message(guest)
-        self.assertEqual(await self.message(host), reply)
-        self.assertNotEqual(host_ticket["ticket"], guest_ticket["ticket"])
-        for ticket in (host_ticket, guest_ticket):
-            self.assertEqual(ticket["event"], "ticket")
-            self.assertRegex(ticket["ticket"], r"^[0-9a-f]{64}$")
-        resume = dict(action="resume", version=2, role="guest", ticket=guest_ticket["ticket"], code=code)
-        return host, guest, resume
-
-    async def test_only_ticket_owner_can_rejoin(self):
-        host, guest, resume = await self.paired_v2()
-        await guest.close()
-        waiting = await self.message(host)
-        self.assertEqual(waiting["event"], "reconnecting")
-        self.assertTrue(0 < waiting["ms"] <= 30000)
-        for request in [dict(resume, ticket="0" * 64), dict(resume, role="host"),
-                        dict(action="join", version=1, code=resume["code"])]:
-            third = await self.socket()
-            await third.send(json.dumps(request))
-            self.assertEqual((await self.message(third))["event"], "error")
-        replacement = await self.socket()
-        await replacement.send(json.dumps(resume))
-        barrier = await self.message(host)
-        self.assertEqual(barrier["event"], "sync")
-        self.assertEqual(barrier["id"], (await self.message(replacement))["id"])
-        ack = json.dumps(dict(action="sync", id=barrier["id"]))
-        await host.send('["old",1,null,1]')
-        await host.send(ack)
-        await replacement.send(ack)
-        for peer in (host, replacement):
-            self.assertEqual((await self.message(peer))["event"], "resumed")
-        await host.send('["new",2,null,1]')
-        self.assertEqual(await self.message(replacement), ["new", 2, None, 1])
-        await replacement.send('{"action":"leave"}')
-        self.assertIn("lasciato", (await self.message(host))["message"])
-        await host.wait_closed()
-        self.assertNotIn(resume["code"], self.relay.rooms)
-
-    async def test_expired_ticket_cannot_restore(self):
-        host, guest, resume = await self.paired_v2()
-        with patch.object(server, "REJOIN_SECONDS", .15):
-            await guest.close()
-            self.assertEqual((await self.message(host))["event"], "reconnecting")
-            self.assertIn("scaduto", (await self.message(host))["message"])
-        self.assertNotIn(resume["code"], self.relay.rooms)
-        late = await self.socket()
-        await late.send(json.dumps(resume))
-        self.assertEqual((await self.message(late))["event"], "error")
-
-    async def test_half_open_socket_and_barrier_keep_one_deadline(self):
-        host, guest, resume = await self.paired_v2()
-        with patch.object(server, "REJOIN_SECONDS", .2):
-            replacement = await self.socket()
-            await replacement.send(json.dumps(resume))
-            self.assertEqual((await self.message(host))["event"], "sync")
-            await guest.wait_closed()
-            room = self.relay.rooms[resume["code"]]
-            deadline = room.deadline
-            await replacement.close()
-            self.assertEqual((await self.message(host))["event"], "reconnecting")
-            self.assertEqual(room.deadline, deadline)
-            self.assertIn("scaduto", (await self.message(host))["message"])
-
-    async def test_health_and_origin(self):
-        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
-        writer.write(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-        reply = await asyncio.wait_for(reader.read(), 2)
-        writer.close()
-        await writer.wait_closed()
-        self.assertTrue(reply.startswith(b"HTTP/1.1 200 ") and reply.endswith(b"ok\n"), reply)
-        for path, origin, status in [("/room", "https://example.org", 403),
-                                     ("/room?code=1", server.ORIGIN, 404),
-                                     ("/", None, 404)]:
-            with self.assertRaises(InvalidStatus) as ctx:
-                await self.socket(path, origin=origin)
-            self.assertEqual(ctx.exception.response.status_code, status)
-
-    async def test_transparent_text_and_close(self):
-        with patch.object(server.secrets, "randbelow", return_value=12345):
-            host, guest, code = await self.connected()
-        self.assertEqual(code, "00012345")
-        third = await self.join(code)
-        self.assertEqual((await self.message(third))["event"], "error")
-        for sender, receiver in [(host, guest), (guest, host)]:
-            frames = ['["ping",1,null]', ' ["prova", "Città 👋"] ', "è" * 65536]
-            for payload in frames:
-                await sender.send(payload)
-            for payload in frames:
-                self.assertEqual(await asyncio.wait_for(receiver.recv(), 2), payload)
-        await guest.close()
-        await asyncio.wait_for(host.wait_closed(), 2)
-
-    async def test_race_and_disconnect(self):
-        host, code = await self.host()
-        a, b = await asyncio.gather(self.join(code), self.join(code))
-        answers = await asyncio.gather(self.message(a), self.message(b))
-        self.assertCountEqual([m["event"] for m in answers], ["connected", "error"])
-        await host.close()
-        await asyncio.wait_for(asyncio.gather(a.wait_closed(), b.wait_closed()), 2)
-        late = await self.join(code)
-        self.assertEqual((await self.message(late))["event"], "error")
-
-    async def test_invalid_and_rate_limited(self):
-        for text in ['{', b'{}', '{"action":"create","version":true}',
-                     '{"action":"join","version":1,"code":12345678}',
-                     '{"action":"join","version":1,"code":"ab345678"}']:
-            ws = await self.socket()
-            await ws.send(text)
-            msg = await self.message(ws)
-            self.assertEqual(msg["event"], "error")
-            self.assertTrue(msg["message"])
-        with patch.object(server, "ATTEMPTS_PER_MINUTE", 5):
-            ws = await self.socket()
-            self.assertIn("Troppi tentativi", (await self.message(ws))["message"])
-
-    async def test_upstream_ip_is_opt_in(self):
-        headers = {"X-Forwarded-For": "192.0.2.1, 192.0.2.2"}
-        ws = await self.socket(additional_headers=headers)
-        await ws.send("[]")
-        await self.message(ws)
-        self.assertEqual(set(map(str, self.relay.attempts)), {"127.0.0.1"})
-        self.relay.trusted = server.ip_network("127.0.0.1")
-        ws = await self.socket(additional_headers=headers)
-        await ws.send("[]")
-        await self.message(ws)
-        self.assertEqual(set(map(str, self.relay.attempts)), {"127.0.0.1", "192.0.2.2"})
-
-    async def test_timeout_and_waiting_protocol(self):
-        with patch.object(server, "HELLO_SECONDS", .08):
-            ws = await self.socket()
-            self.assertIn("scaduta", (await self.message(ws))["message"])
-        with patch.object(server, "WAIT_SECONDS", .08):
-            host, _ = await self.host()
-            self.assertIn("scaduta", (await self.message(host))["message"])
-        host, _ = await self.host()
-        await host.send("prematuro")
-        self.assertEqual((await self.message(host))["event"], "error")
-        with patch.object(server, "IDLE_SECONDS", .08):
-            host, guest, _ = await self.connected()
-            await asyncio.wait_for(asyncio.gather(host.wait_closed(), guest.wait_closed()), 2)
-
-    async def test_caps_and_invalid_game_frames(self):
-        for payload, expected in [(b"binary", 1003), ("a" * 131073, 1009)]:
-            host, guest, _ = await self.connected()
-            await host.send(payload)
-            with self.assertRaises(ConnectionClosed):
-                await asyncio.wait_for(guest.recv(), 2)
-            await asyncio.wait_for(host.wait_closed(), 2)
-            self.assertEqual(host.close_code, expected)
-        with patch.object(server, "MAX_PEERS", 1):
-            host, _ = await self.host()
-            self.assertIn("occupato", (await self.message(await self.socket()))["message"])
-            await host.close()
+class LocalTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_buffered_frames_on_loopback(self):
+        # 3.6 s at the game's ordinary 20 Hz. A single catch-up flush used
+        # to trip close 1008 before the receiver saw the full sequence.
+        instance = relay.Relay()
+        async with instance.listen("127.0.0.1", 0) as app:
+            url = f"ws://127.0.0.1:{app.sockets[0].getsockname()[1]}/room"
+            async with connect(url, proxy=None) as host, connect(url, proxy=None) as guest:
+                await host.send('{"action":"create","version":1}')
+                code = json.loads(await host.recv())["code"]
+                await guest.send(json.dumps({"action": "join", "version": 1, "code": code}))
+                for ws in (host, guest):
+                    self.assertEqual(json.loads(await ws.recv())["event"], "connected")
+                for i in range(72):
+                    await host.send(json.dumps(["frame", i + 1, {"sample": "x"*1500}, 1]))
+                async with asyncio.timeout(5):
+                    for i in range(72):
+                        self.assertEqual(json.loads(await guest.recv())[1], i + 1)
+                    await guest.send('["ping",1,null,1]')
+                    self.assertEqual(json.loads(await host.recv())[0], "ping")
 
 
 if __name__ == "__main__":

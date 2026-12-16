@@ -134,6 +134,23 @@ async function run(){
   await until(()=>a.inputs.length===6&&b.frames.length===6,'bidirectional exchange');
   assert.deepEqual(a.inputs,inputs);assert.deepEqual(b.frames,frames);
   assert(!a.frames.length&&!b.inputs.length);
+  // The old two-second queue timeout looked exactly like a player leaving.
+  // Force pressure on the real transport without slowing down the relay.
+  assert(a.relay.stats().server&&b.relay.stats().server);
+  const primary=a.socket,untilDrain=performance.now()+2400;
+  Object.defineProperty(primary,'bufferedAmount',{configurable:true,get:()=>40960});
+  while(performance.now()<untilDrain){
+   assert(!a.link.sendFrame({congested:true}));
+   assert(b.link.sendInput(inputs[0]));await sleep(50);
+  }
+  delete primary.bufferedAmount;
+  assert.equal(primary,a.socket);
+  assert(a.link.sendFrame({latest:true}));
+  await until(()=>b.frames.at(-1)?.latest,'first update after congestion');
+  assert.equal(b.frames.length,frames.length+1);
+  assert(!a.errors.length&&!b.errors.length);
+  assert.equal(a.relay.stats().resumes,0);
+  console.log('OK · 2.4 s mobile queue delay, current frame only, same connection');
   assert(b.link.setPaused(true));
   await until(()=>a.link.paused&&b.link.paused,'guest pause');
   assert(!b.link.sendInput(inputs[0])&&!a.link.sendFrame(frames[0]));

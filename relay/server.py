@@ -22,6 +22,12 @@ WAIT_SECONDS = 600
 HELLO_SECONDS = 8
 IDLE_SECONDS = 100
 WRITE_SECONDS = 3
+PING_INTERVAL = 8
+PONG_TIMEOUT = 18
+MESSAGES_PER_SECOND = 64
+BYTES_PER_SECOND = 4 * 1024 * 1024
+MESSAGE_BURST = 128
+BYTE_BURST = 6 * 1024 * 1024
 
 # Neither handshake headers nor URLs, close reasons, codes or frames go to logs.
 quiet = logging.getLogger("relay.websocket")
@@ -65,6 +71,27 @@ REJOIN_SECONDS = 30
 PROTOCOL = "UT/2.0/5"
 
 
+class TrafficBudget:
+    """Bound a mobile network's catch-up burst without raising sustained rates."""
+
+    def __init__(self):
+        self.updated = monotonic()
+        self.messages = MESSAGE_BURST
+        self.octets = BYTE_BURST
+
+    def take(self, size):
+        now = monotonic()
+        elapsed = now - self.updated
+        self.updated = now
+        self.messages = min(MESSAGE_BURST, self.messages + elapsed * MESSAGES_PER_SECOND)
+        self.octets = min(BYTE_BURST, self.octets + elapsed * BYTES_PER_SECOND)
+        if self.messages < 1 or self.octets < size:
+            return False
+        self.messages -= 1
+        self.octets -= size
+        return True
+
+
 def modern_hello(text):
     if len(text) > 256 or not text.startswith('["hello",'):
         return False
@@ -83,6 +110,8 @@ class Room:
         self.rooms = rooms
         self.code = code
         self.sockets = {"host": host, "guest": None}
+        # A seat keeps its own rate budget when a ticket replaces a socket.
+        self.traffic = {role: TrafficBudget() for role in self.sockets}
         self.tickets = {}
         self.modern = set()
         self.lock = asyncio.Lock()
@@ -96,9 +125,9 @@ class Room:
     def schedule(self, seconds):
         if self.expiry:
             self.expiry.cancel()
-        self.deadline = monotonic() + seconds
+        deadline = self.deadline = monotonic() + seconds
         self.expiry = asyncio.get_running_loop().call_later(
-            seconds, lambda: asyncio.create_task(self.expire(self.deadline)))
+            seconds, lambda: asyncio.create_task(self.expire(deadline)))
 
     async def expire(self, deadline):
         async with self.lock:
@@ -173,11 +202,16 @@ class Room:
         async with self.lock:
             if self.closed or ws is not self.sockets[role]:
                 return
-            self.sockets[role] = None
-            if self.tickets:
-                await self.suspend()
-            else:
-                await self.end()
+            await self.detach(role)
+
+    async def detach(self, role):
+        # The caller owns the lock. A blocked destination may take seconds
+        # to close. Reserve its seat and notify the sender immediately.
+        self.sockets[role] = None
+        if self.tickets:
+            await self.suspend()
+        else:
+            await self.end()
 
     async def control(self, role, text):
         try:
@@ -192,10 +226,18 @@ class Room:
                 return
             self.ack.add(role)
             if len(self.ack) == 2:
+                # Only lift the barrier when both writes succeed. If the other
+                # phone drops here, never disconnect the healthy ACK sender or
+                # restart the 30-second reservation.
+                for seat, channel in self.sockets.items():
+                    try:
+                        await event(channel, "resumed")
+                    except (ConnectionClosed, TimeoutError):
+                        asyncio.create_task(channel.close())
+                        await self.detach(seat)
+                        return
                 self.expiry.cancel()
                 self.deadline = 0
-                for ws in self.sockets.values():
-                    await event(ws, "resumed")
             return
         await self.end("Messaggio co-op non valido.")
 
@@ -221,28 +263,26 @@ class Room:
                     self.tickets = {r: secrets.token_hex(32) for r in self.sockets}
                     for player, channel in self.sockets.items():
                         await event(channel, "ticket", ticket=self.tickets[player])
-            destination = self.sockets["guest" if role == "host" else "host"]
+            other = "guest" if role == "host" else "host"
+            destination = self.sockets[other]
             try:
                 await asyncio.wait_for(destination.send(text), WRITE_SECONDS)
             except (ConnectionClosed, TimeoutError):
-                # The destination reader handles reservation and peer notification.
                 asyncio.create_task(destination.close())
+                await self.detach(other)
 
     async def read(self, ws, role):
-        start = monotonic()
-        messages = size = 0
+        budget = self.traffic[role]
         while not self.closed and self.sockets[role] is ws:
             # Until the guest arrives, the invitation timer owns the deadline.
             text = await asyncio.wait_for(ws.recv(), None if self.pending else IDLE_SECONDS)
+            if self.closed or self.sockets[role] is not ws:
+                return
             if not isinstance(text, str) or not text:
                 await ws.close(1003)
                 return
-            now = monotonic()
-            if now - start >= 1:
-                start, messages, size = now, 0, 0
-            messages += 1
-            size += len(text.encode("utf-8"))
-            if messages > 64 or size > 4 * 1024 * 1024:
+            if not budget.take(len(text.encode("utf-8"))):
+                await self.depart(role, ws)
                 await ws.close(1008)
                 return
             await self.dispatch(role, ws, text)
@@ -347,7 +387,7 @@ class Relay:
     def listen(self, host, port):
         return serve(self.handle, host, port, origins=[ORIGIN, None], process_request=self.request,
                      compression=None, max_size=MAX_MESSAGE, max_queue=4, write_limit=65536,
-                     open_timeout=5, close_timeout=2, ping_interval=6, ping_timeout=6,
+                     open_timeout=5, close_timeout=2, ping_interval=PING_INTERVAL, ping_timeout=PONG_TIMEOUT,
                      server_header=None, logger=quiet)
 
 

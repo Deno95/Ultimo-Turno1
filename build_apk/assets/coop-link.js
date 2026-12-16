@@ -4,7 +4,7 @@
  'use strict';
  // Game and resume protocols have different lifetimes. Negotiate the game
  // first so an older client cannot enter a map with different collision rules.
- const VERSION='UT/2.5/10',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
+ const VERSION='UT/2.5/10',INTERNET='UT/2.6.1/11',RESUME_PROTOCOL='UT/2.0/5',MAX_BYTES=128*1024;
  // Standalone WebViews and tests can establish a link before loading Three.
  const quotas=[12,24,36,42,48,54,60,66,72,72,77,82,86];
  const quota=(level,variant,count)=>host.ArcCombat?.coopQuota?.(level,variant,count)??
@@ -113,14 +113,25 @@
   }
   // Each wire has an independent bounded FIFO. A congested guest drops stale
   // high-frequency samples, never the level, pause or result of another guest.
+  // A phone can still send keepalives while its renderer is stalled.
+  // Route transport stalls AND missed simulation deadlines through the
+  // same per-seat sync barrier. A failed LAN link has no resume contract.
+  function recover(s,p,reason=TIMEOUT){
+   if(session!==s||p.recovery)return false;
+   if(s.online&&p.hello&&s.phase!=='opening'&&s.phase!=='complete'){
+    try{if(s.lan.reconnect?.(p.seat))return true}catch(_){}
+   }
+   if(session===s)stop(s,reason);
+   return false;
+  }
   function write(s,p,text){
    try{
     if(s.multi?s.lan.sendTo(p.seat,text):s.lan.send(text)){p.lastSent=now();p.blocked=null;return true}
-   }catch(_){return stop(s,FAILED)}
+   }catch(_){recover(s,p,FAILED);return false}
    if(p.recovery?.step==='waiting')return false;
    const t=now();
    if(p.blocked===null)p.blocked=t;
-   if(t-p.blocked>=2000)stop(s,FAILED);
+   if(t-p.blocked>=(s.online?3000:2000))recover(s,p,FAILED);
    return false;
   }
   function retry(s,p){
@@ -150,7 +161,7 @@
     if(p.recovery&&!type.startsWith('sync'))continue;
     if(!p.pending.length&&write(s,p,text)){sent=true;continue}
     if(!important||s!==session||p.recovery?.step==='waiting')continue;
-    if(p.pending.length>=8)return stop(s,FAILED);
+    if(p.pending.length>=8){recover(s,p,FAILED);continue}
     p.pending.push(text);
     if(p.retry===null)p.retry=setTimeout(()=>retry(s,p),50);
     sent=true;
@@ -160,25 +171,31 @@
   function heartbeat(s){
    if(session!==s)return;
    const t=now();
+   const late=t-s.beat>3500&&!s.deferredBeat;s.beat=t;s.deferredBeat=late;
    if(frozen(s))countdown(s);
+   if(session!==s)return;
    if(t>s.deadline)return stop(s,s.phase==='opening'&&s.host?'Stanza scaduta. Creane una nuova.':TIMEOUT);
+   // Queued WebSocket messages may run just AFTER an overdue timer
+   // when Android returns to the game. Allow one pass through its queue.
+   if(late&&s.online&&s.phase==='live')return;
    for(const p of s.peers){
     if(!p.connected||p.recovery||session!==s)continue;
     if(!p.hello){
      if(t-p.lastReceived>16000)return stop(s,TIMEOUT);
      continue;
     }
-    if(s.phase!=='loading'&&t-p.lastReceived>20000){
-     if(s.online&&s.lan.reconnect?.(p.seat))continue;
-     return stop(s,TIMEOUT);
+    const silent=s.phase!=='loading'&&t-p.lastReceived>20000;
+    const stalled=s.phase==='live'&&!frozen(s)&&(!s.paused&&t-p.lastGame>20000||t>s.pauseDeadline);
+    if(silent||stalled||s.online&&p.blocked!==null&&t-p.blocked>=3000){
+     recover(s,p);continue;
     }
-    if(s.phase==='live'&&!frozen(s)&&(!s.paused&&t-p.lastGame>20000||t>s.pauseDeadline))return stop(s,TIMEOUT);
     if(t-p.lastSent>=4000)send(s,'ping',null,false,p);
    }
   }
   function begin(s){
    s.phase='live';s.deadline=s.pauseDeadline=Infinity;refresh(s);
    if(s.host&&!send(s,'go'))return;
+   if(s.online)s.lan.playing?.();
    cb.begin?.();
   }
   function loading(s){
@@ -316,7 +333,7 @@
    cb.status?.('restored',{phase:s.phase,paused:s.paused});
    if(s.phase==='live'){
     refresh(s);
-    if(s.host)send(s,'pause',s.paused);
+    if(s.host)for(const other of s.peers)if(other!==p)send(s,'pause',s.paused,true,other);
     cb.pause?.(s.paused);
    }else if(s.phase==='loading'){
     s.deadline=now()+90000;
@@ -372,7 +389,7 @@
   }
   function greet(s,p,data,seq){
    if(!Array.isArray(data)||data.length!==3)return stop(s,INVALID);
-   if(data[0]!==VERSION)return stop(s,'Versioni incompatibili. Aggiornate il gioco su tutti i telefoni.');
+   if(data[0]!==s.protocol)return stop(s,'Versioni incompatibili. Aggiornate il gioco su tutti i telefoni.');
    const [,member,choice]=data;
    if(!safe(member)||!validHero(member))return stop(s,INVALID);
    if(s.host){
@@ -451,7 +468,8 @@
    }
    if(s.phase!=='live')return stop(s,INVALID);
    if(key===(s.host?'askPause':'pause')&&typeof data==='boolean'){
-    if(frozen(s)||s.host&&s.paused===data)send(s,'pause',frozen(s)||s.paused,true,p);
+    if(s.host&&(frozen(s)||s.paused===data))send(s,'pause',frozen(s)||s.paused,true,p);
+    else if(!s.host&&s.paused===data){s.pauseDeadline=Infinity;cb.pause?.(data)}
     else pause(s,data);
     return;
    }
@@ -495,7 +513,7 @@
     if(kind==='connected'&&s.phase==='opening'&&!p.connected&&text===(s.host?'host':'guest')){
      p.connected=true;p.lastReceived=now();
      const choice=s.host?[s.level,s.seed,s.variant,quota(s.level,s.variant,s.count),s.count,seat]:null;
-     send(s,'hello',[VERSION,s.local,choice],true,p);return;
+     send(s,'hello',[s.protocol,s.local,choice],true,p);return;
     }
     if(kind==='data'&&p.connected){packet(s,p,text);return}
     stop(s,INVALID);
@@ -519,7 +537,7 @@
      'Inserisci l’indirizzo IP privato e il codice di 8 cifre della stanza.');return false;
    }
    recipient?.leave();
-   const s=session=recipient={lan,online,host:leader,local,seed:leader?chooseSeed():null,
+   const s=session=recipient={lan,online,protocol:online?INTERNET:VERSION,beat:now(),host:leader,local,seed:leader?chooseSeed():null,
     variant:host.ArcCombat?.variant==='B'?'B':'A',result:null,count,multi,seat:leader?0:1,
     localSaw:local.saw,roster:[local],peers:Array.from({length:count-1},(_,i)=>peer(i+1)),
     codes:Array(online?count-1:1).fill(null),ip,
